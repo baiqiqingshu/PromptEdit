@@ -1,6 +1,6 @@
 <script setup>
 import { provide, ref } from 'vue'
-import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, Sprout, X } from 'lucide-vue-next'
+import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, GitFork, Save, X } from 'lucide-vue-next'
 import Sidebar from './Sidebar.vue'
 import Editor from './Editor.vue'
 import Topic from './Topic.vue'
@@ -68,7 +68,7 @@ async function create(kind) {
     <Editor v-else-if="selected?.kind === 'task'" :key="selected.id" class="pane" @templates="openPage('templates')" />
     <Topic v-else-if="selected" :key="selected.id" class="pane" />
     <main v-else class="pane empty">
-      <Sprout :size="42" :stroke-width="1.5" />
+      <div class="mark" aria-hidden="true"><GitFork :size="42" /></div>
       <template v-if="ready">
         <h1>创建第一个任务</h1>
         <p>用任务编写提示词，或新建专题整理相关任务。</p>
@@ -80,11 +80,12 @@ async function create(kind) {
       <p v-else>{{ error ? '工作区暂时无法打开' : '正在打开工作区…' }}</p>
     </main>
   </div>
-  <div v-if="conflict" role="alertdialog" aria-modal="true" aria-label="草稿冲突" class="veil">
+  <div v-if="conflict" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title"
+    aria-describedby="conflict-description" class="veil">
     <section>
-      <h2>{{ conflict.deleted ? '当前节点已被外部删除' : '外部修改与草稿冲突' }}</h2>
-      <p>「{{ selected?.title }}」的草稿尚未保存。采用外部版本将丢弃本地未保存的更改。</p>
-      <p v-if="error">{{ error }}</p>
+      <h2 id="conflict-title"><AlertCircle :size="20" />{{ conflict.deleted ? '当前节点已被外部删除' : '外部修改与草稿冲突' }}</h2>
+      <p id="conflict-description">「{{ selected?.title }}」的草稿尚未保存。采用外部版本将丢弃本地未保存的更改。</p>
+      <p v-if="error" class="failure" role="alert">{{ error }}</p>
       <div class="actions">
         <button @click="resolve(false)">采用外部版本</button>
         <button class="primary" @click="resolve(true)">{{ conflict.deleted ? '另存到根目录' : '保留本地修改' }}</button>
@@ -92,36 +93,92 @@ async function create(kind) {
     </section>
   </div>
   <div v-else-if="error" class="notice failure" role="alert">
-    <AlertCircle />{{ error }}
+    <AlertCircle /><span>{{ error }}</span>
     <button @click="refresh()">刷新</button>
-    <button aria-label="关闭提示" @click="error = ''"><X /></button>
+    <button class="dismiss" aria-label="关闭提示" @click="error = ''"><X /></button>
   </div>
   <div v-else-if="message || closing" class="notice" role="status">
-    <CheckCircle2 />{{ closing ? '正在保存并退出…' : message }}
+    <Save v-if="closing" /><CheckCircle2 v-else />
+    <span>{{ closing ? '正在保存并退出…' : message }}</span>
   </div>
   <ImagePreview />
 </template>
 
 <style scoped>
-.workspace { display: flex; height: 100vh; overflow: hidden; }
-.sidebar-slot { flex: 0 0 268px; min-width: 0; background: var(--panel); }
+.workspace { display: flex; height: 100vh; overflow: hidden; background: var(--panel); }
+.sidebar-slot {
+  flex: 0 0 auto;
+  background: var(--nav);
+  --focus: var(--warm);
+  --scroll-thumb: #445679;
+  --scroll-hover: #687da3;
+}
 .sidebar-slot > :deep(*) { height: 100%; }
 .pane { flex: 1; min-width: 0; min-height: 0; }
 .empty, .veil { display: grid; place-content: center; justify-items: center; }
-.empty { color: var(--accent); overflow: auto; }
-h1, h2 { font-size: 19px; margin: 16px 0 0; color: var(--ink); }
-p { margin: 10px 0 22px; color: var(--muted); overflow-wrap: anywhere; }
-.actions, .notice, button { display: flex; align-items: center; gap: 8px; }
-button { border: 1px solid var(--line); background: white; border-radius: 7px; padding: 8px 13px; white-space: nowrap; }
-button:hover { background: var(--soft); }
-.primary, .notice { color: white; background: var(--accent); border-color: var(--accent); }
-.primary:hover { background: #115442; }
+.empty { overflow: auto; padding: 24px 24px 9vh; text-align: center; }
+.mark {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 20px;
+  color: var(--warm);
+  background: var(--nav);
+  border-radius: 14px;
+  box-shadow: 0 6px 16px #15223d20;
+}
+.mark :deep(circle) { fill: var(--paper); stroke: var(--paper); }
+h1, h2 { margin: 0; line-height: 1.4; font-weight: 600; }
+h1 { font-size: 24px; }
+p { margin: 10px 0 24px; color: var(--muted); overflow-wrap: anywhere; }
+.actions, .notice, button, h2 { display: flex; align-items: center; gap: 8px; }
+.actions { gap: 12px; }
+button {
+  height: 36px;
+  padding: 0 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  white-space: nowrap;
+  transition: background-color .15s, border-color .15s;
+}
+button:enabled:hover { background: var(--soft); border-color: #c3d1fa; }
+.primary { color: var(--paper); background: var(--accent); border-color: var(--accent); }
+.primary:enabled:hover { background: #264bc2; border-color: #264bc2; }
 button svg, .notice svg { flex: none; width: 16px; height: 16px; }
 .veil, .notice { position: fixed; z-index: 10000; }
-.veil { inset: 0; background: #172e2855; }
-section { background: white; border-radius: 14px; padding: 12px 26px 26px; width: min(420px, 94vw); }
+.veil { inset: 0; background: #15223d66; }
+section {
+  width: min(440px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 24px;
+  background: var(--paper);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px #15223d33;
+}
+h2 { font-size: 18px; }
+h2 svg { color: #b95818; }
+section p { line-height: 1.75; }
 section .actions { justify-content: flex-end; }
-.notice { left: 50%; bottom: 26px; transform: translateX(-50%); padding: 10px 16px; border-radius: 8px; box-shadow: 0 5px 22px #19382f24; overflow-wrap: anywhere; }
-.failure { color: #922e20; background: #fff3ef; border: 1px solid #f1cec3; }
-.failure button { padding: 4px 6px; }
+.notice {
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(600px, 94vw);
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 0 6px 22px #15223d1a;
+}
+.notice span { overflow-wrap: anywhere; max-height: 35vh; overflow: auto; }
+.notice:not(.failure) svg { color: var(--accent); }
+.failure { color: #a13628; background: #fff4f0; border: 1px solid #f5d1c8; }
+p.failure { padding: 10px 12px; border-radius: 8px; }
+.failure button { height: 32px; padding: 0 10px; border-color: #f5d1c8; }
+.failure .dismiss { padding: 0 7px; background: transparent; border-color: transparent; }
+.failure button:hover { background: #ffe4db; border-color: #f5d1c8; }
 </style>

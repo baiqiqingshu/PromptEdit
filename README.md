@@ -14,6 +14,7 @@
 
 ## 排序和编辑
 
+- 从左侧品牌栏收起导航，给长提示词腾出更多宽度。再次点击展开，或按 `Ctrl+\` 切换。复制成功后按钮显示对勾，随后恢复。
 - 拖动左侧任务或专题到另一行的上沿或下沿可以排序，拖到行中央可以移入。移回顶层时拖到根目录落点。子树随父项移动，专题不能放入任务中。
 - 可视编辑适合标题、列表、粗体和代码。切换视图不会主动改写原稿。富文本编辑可能规范化 Markdown 语法；需要逐字符保留的提示词或特殊语法建议使用源码模式。
 - 从侧栏或任务右侧进入「模板管理」独立页面。左侧搜索、新建和选择模板，右侧切换可视或源码模式。模板需要点击保存或按 `Ctrl+S`，不同于任务的自动保存。修改会影响引用它的任务，不影响历史快照。
@@ -43,7 +44,19 @@
 
 `PROMPTTREE_HOME` 环境变量优先于便携标记和用户设置。若要通过界面切换，请先取消该变量再启动。桌面和 CLI 应放在同一目录并使用相同环境。数据以明文保存在本机，包括历史内容和文件路径，请勿写入密钥。备份时关闭应用并复制数据目录，不要提交个人数据。
 
-发布包中的 `skills/prompttree/SKILL.md` 描述了 Agent 可以调用的操作。可让 Agent 直接读取它，并使用同包的 `prompttree-cli.exe`。源码中的对应位置为 `.agents/skills/prompttree/SKILL.md`。无需常驻 HTTP 服务。
+### 安装与同步用户级 Skill
+
+在已解压的发布包根目录，或已构建的项目根目录运行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Skill.ps1
+```
+
+这会把 `SKILL.md` 安装到 `%USERPROFILE%\.agents\skills\prompttree`，供扫描该目录的 Agent 跨项目使用。已打开的 Agent 可能需要重启或刷新技能。安装记录 `prompttree-install.json` 指向原目录下的 CLI，避免复制程序导致便携模式选错工作区。请保留该目录。
+
+项目源文件为 `.agents/skills/prompttree/SKILL.md`。运行 `package.ps1` 会同步从本项目安装的用户副本，不会自动接管其他来源。手动同步可重新执行安装命令；若解压到新路径，请在新目录运行该命令来更新 CLI 路径。加 `-SyncOnly` 只更新同来源的已有安装。遇到未托管目录或手改过的副本，安装器会拒绝覆盖，请先备份并移走冲突目录。
+
+无需安装也能让 Agent 直接读取发布包的 `skills/prompttree/SKILL.md` 并使用同包 CLI，无需常驻 HTTP 服务。
 
 在解压目录运行 PowerShell：
 
@@ -61,4 +74,10 @@ Windows x64，安装 Go、Node.js、npm、Wails CLI v2.16.0 及 WebView2 后，�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-产物位于 `build/bin`。发布包只包含桌面程序、CLI、使用说明和 Skill，不包含用户数据。开发时可用 `wails dev`，接口与分工见 `docs/implementation.md`。
+产物位于 `build/bin`。发布包包含桌面程序、CLI、使用说明、Skill 及其安装脚本和 DawnUI 许可，不包含用户数据。开发时可用 `wails dev`。
+
+## 设计授权
+
+侧栏收起与复制完成交互改编自 DawnUI 的 `sidebar-toggle`、`copy-done`。其许可为 PolyForm Noncommercial 1.0.0，商业使用须先取得作者授权，详见 `DAWNUI-LICENSE.md`。
+
+Required Notice: Copyright 2026 清晨方白晓 (Fang Baixiao in the morning)

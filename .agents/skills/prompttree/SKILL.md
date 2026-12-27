@@ -9,21 +9,23 @@ description: 通过 PromptTree 本地 CLI 查询、编辑、移动和排序专�
 
 ## 定位程序和工作区
 
-- 发布包：本说明在 `skills/prompttree/SKILL.md`，程序在发布包根目录 `prompttree-cli.exe`。
+- 用户级：默认在 `%USERPROFILE%\.agents\skills\prompttree`。从本说明同目录的 `prompttree-install.json` 读取 `cliPath` 绝对路径，不复制程序，不从 PATH 搜索。程序已移动时，停止调用，请用户在可信项目或解压目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Skill.ps1` 重新同步。请勿手改安装记录；安装器按 SHA256 检查本说明，遇到记录缺失或本地修改不会覆盖，此时请用户先备份并移走原安装目录再安装。
+- 解压目录：本说明在 `skills/prompttree/SKILL.md`，程序在发布包根目录 `prompttree-cli.exe`。
 - 开发目录：本说明在 `.agents/skills/prompttree/SKILL.md`，程序在项目根目录下 `build/bin/prompttree-cli.exe`。
 - 数据目录优先级：`PROMPTTREE_HOME` 环境变量、exe 同级便携标记 `prompttree.portable` 指向的 `data`、用户存储设置中的自定义目录、默认 `%APPDATA%\PromptTree`。实际数据文件为该目录下的 `workspace.json`。使用与桌面端同目录的 CLI 和相同环境，不要自行更改标记或配置。切换工作区后重新 `list` 确认目标，不复用旧 ID 或版本号。`-file` 指向请求文件，不是数据文件。
 
 ## PowerShell 中文输入
 
-将 `$root` 改为发布包或项目的绝对根路径。每次调用从标准输入读取一个 UTF-8 JSON 对象直到 EOF，或用 `-file` 读取一个 UTF-8 文件，两种输入均可带 UTF-8 BOM。标准输出为 JSON，失败时错误写入标准错误并以非零状态退出。
+以下默认使用用户级安装；自定义安装时将 `$skillDir` 改为本说明所在目录。直接使用解压包或开发目录时，用相应 CLI 绝对路径给 `$cli` 赋值，跳过读取安装记录。每次调用从标准输入读取一个 UTF-8 JSON 对象直到 EOF，或用 `-file` 读取一个 UTF-8 文件，两种输入均可带 UTF-8 BOM。标准输出为 JSON，失败时错误写入标准错误并以非零状态退出。
 
 ```powershell
-$root = 'D:\工具\PromptTree'
-$cli = Join-Path $root 'prompttree-cli.exe'
-if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
-    $cli = Join-Path $root 'build\bin\prompttree-cli.exe'
+$skillDir = Join-Path $env:USERPROFILE '.agents\skills\prompttree'
+$record = Join-Path $skillDir 'prompttree-install.json'
+$cli = (Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).cliPath
+if ($cli -isnot [string] -or $cli -notmatch '^(?:[A-Z]:\\|\\\\)(?:.+\\)?prompttree-cli\.exe$' -or
+    -not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+    throw '请从可信目录重新运行 Install-Skill.ps1'
 }
-if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw "找不到 $cli" }
 
 # Windows PowerShell 5.1 的管道默认可能丢失中文；同时设置输入和输出编码。
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)

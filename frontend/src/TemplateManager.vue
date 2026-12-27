@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, Layers, Plus, Save, Search, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, Code2, FileText, Layers, Link2, PenLine, Plus, Save, Search, Trash2 } from 'lucide-vue-next'
 import RichBody from './RichBody.vue'
 import ImageLinks from './ImageLinks.vue'
 import { pasteImages } from './imagePaste.js'
@@ -160,53 +160,58 @@ async function removeTemplate() {
 
 <template>
     <main class="manager" aria-label="模板管理">
-      <header>
-        <button :disabled="busy" @click="close"><ArrowLeft :size="16" />返回任务</button>
-        <Layers :size="19" />
-        <h2>模板管理</h2>
-        <span v-if="dirty" class="status">未保存</span>
-        <button class="primary" :disabled="!canSave" title="保存模板 (Ctrl+S)" @click="save">
-          <Save :size="15" />{{ changed ? '另存为新模板' : original ? '保存修改' : '创建模板' }}
-          <small>Ctrl+S</small>
-        </button>
-      </header>
-      <div class="workspace">
-        <aside>
+        <aside aria-label="模板库">
+          <div class="library">
+            <Layers :size="20" />
+            <h2>模板库</h2>
+            <button class="back" :disabled="busy" @click="close"><ArrowLeft :size="16" />返回任务</button>
+          </div>
           <button class="create" :disabled="busy" @click="choose(null)"><Plus :size="16" />新建模板</button>
           <label class="search">
-            <Search :size="15" />
+            <Search :size="16" />
             <input v-model="search" type="search" placeholder="搜索名称或内容" aria-label="搜索模板" />
           </label>
+          <div class="caption">{{ search.trim() ? '搜索结果' : '全部模板' }} <span>{{ results.length }}</span></div>
           <div class="list">
             <button v-for="item in results" :key="item.id" :aria-pressed="original?.id === item.id"
               :title="item.title" :disabled="busy" @click="choose(item)">
+              <FileText :size="16" />
               <strong>{{ item.title }}</strong>
               <span>{{ item.body.slice(0, 100) }}</span>
             </button>
             <p v-if="!results.length">{{ templates.length ? '未找到匹配的模板' : '暂无模板' }}</p>
           </div>
         </aside>
-        <form @submit.prevent="save">
-          <div class="heading">
-            <h3>{{ original ? '编辑模板' : '新建模板' }}</h3>
-            <span v-if="original">{{ references }} 个节点引用</span>
-            <button v-if="original" type="button" class="danger" :disabled="busy || changed" @click="removeTemplate">
-              <Trash2 :size="15" />删除模板
+      <div class="workspace">
+          <header>
+            <PenLine :size="18" />
+            <h2>{{ original ? '编辑模板' : '新建模板' }}</h2>
+            <span v-if="original" class="references"><Link2 :size="16" />{{ references }} 个节点引用</span>
+            <span v-if="dirty" class="status">未保存</span>
+            <button class="primary" :disabled="!canSave" title="保存模板 (Ctrl+S)" @click="save">
+              <Save :size="16" />{{ changed ? '另存为新模板' : original ? '保存修改' : '创建模板' }}
+              <small>Ctrl+S</small>
             </button>
-          </div>
+          </header>
+        <form @submit.prevent="save">
           <div v-if="changed" class="warning" role="alert">
             原模板已被外部{{ latest ? '修改' : '删除' }}，当前内容仍保留在编辑区。
             <button type="button" :disabled="busy" @click="choose(latest)">
               {{ latest ? '加载最新版本' : '清空并新建' }}
             </button>
           </div>
-          <label for="template-title">模板名称</label>
+          <div class="heading">
+            <label for="template-title">模板名称</label>
+            <button v-if="original" type="button" class="danger" :disabled="busy || changed" @click="removeTemplate">
+              <Trash2 :size="16" />删除模板
+            </button>
+          </div>
           <input id="template-title" ref="titleField" v-model="title" :disabled="busy" placeholder="例如：输出格式" required />
           <div class="body-heading">
             <span id="body-label">模板内容</span>
             <div class="modes" role="group" aria-label="编辑模式">
-              <button type="button" :disabled="busy" :aria-pressed="!source" @click="source = false">可视</button>
-              <button type="button" :disabled="busy" :aria-pressed="source" @click="source = true">源码</button>
+              <button type="button" :disabled="busy" :aria-pressed="!source" @click="source = false"><FileText :size="16" />可视</button>
+              <button type="button" :disabled="busy" :aria-pressed="source" @click="source = true"><Code2 :size="16" />源码</button>
             </div>
           </div>
           <div :key="editorKey" class="body-editor" :inert="busy" role="group" aria-labelledby="body-label"
@@ -223,56 +228,79 @@ async function removeTemplate() {
 
 <style scoped>
 .manager {
-  flex: 1; display: flex; flex-direction: column; height: 100vh; min-width: 0;
-  overflow: hidden; color: var(--ink); background: white; font-size: 13px;
+  display: flex; height: 100vh; overflow: hidden; color: var(--ink); background: var(--panel); font-size: 13px;
+  --gutter: clamp(18px, 2.2vw, 36px);
 }
-header, button, .search, .heading, .body-heading, .warning { display: flex; align-items: center; gap: 8px; }
-header { padding: 12px 20px; border-bottom: 1px solid var(--line); color: var(--accent); }
-header button:first-child { margin-right: 12px; color: var(--ink); }
-header h2 { margin-right: auto; }
-small { opacity: .8; }
-h2, h3 { font-size: 16px; font-weight: 600; margin: 0; color: var(--ink); }
-button, input, textarea, .search {
-  box-sizing: border-box; font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 7px; background: white;
+header, button, .library, .caption, .search, .heading, .body-heading, .warning, .references, .status {
+  display: flex; align-items: center; gap: 8px;
 }
-button { padding: 0 14px; height: 34px; cursor: pointer; justify-content: center; flex: none; white-space: nowrap; }
-button:hover:not(:disabled) { background: var(--soft); color: var(--accent); }
-button:disabled { opacity: .5; cursor: default; }
-.workspace { display: flex; flex: 1; min-height: 0; }
-aside, form { display: flex; flex-direction: column; min-width: 0; }
-aside { width: clamp(190px, 25vw, 320px); background: var(--panel); padding: 16px 12px; border-right: 1px solid var(--line); gap: 12px; }
-.create { color: var(--accent); font-weight: 600; }
-.search { padding: 0 10px; color: var(--muted); flex: none; }
-.search input { flex: 1; min-width: 0; border: 0; padding: 0; height: 32px; color: var(--ink); outline: none; }
-.list { overflow: auto; }
-.list button { display: block; width: 100%; text-align: left; padding: 10px; height: auto; background: transparent; border: 0; margin-bottom: 3px; }
-.list button[aria-pressed=true] { background: var(--soft); color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
-.list strong, .list span { display: block; text-overflow: ellipsis; overflow: hidden; }
-.list strong { font-weight: 600; }
-.list span, .heading span, .list p { color: var(--muted); font-size: 12px; }
-.list span { margin-top: 5px; }
+button { padding: 0 12px; height: 34px; border-radius: 8px; justify-content: center; flex: none; white-space: nowrap; }
+h2 { font-size: 17px; font-weight: 600; margin: 0; }
+aside, .workspace, form { display: flex; flex-direction: column; min-width: 0; }
+aside {
+  --focus: #adcbff; --scroll-thumb: #435675; --scroll-hover: #6981a5;
+  flex: 0 0 clamp(264px, 22vw, 312px); color: #eff4ff; background: var(--nav);
+}
+.library, header { flex: 0 0 68px; border-bottom: 1px solid var(--line); }
+.library { padding: 0 18px; border-color: #ffffff1a; }
+.library > svg { color: #95b5ff; }
+.back { margin-left: auto; color: #cbd8f1; background: #ffffff0d; font-size: 12px; height: 32px; }
+.create { margin: 18px 16px 12px; }
+.create, .primary { color: white; background: var(--accent); height: 36px; font-weight: 600; }
+.create:hover:enabled, .primary:hover:enabled { filter: brightness(1.1); }
+.search { margin: 0 16px; padding: 0 10px; color: #abbcd9; border: 1px solid #ffffff26; background: #ffffff09; border-radius: 8px; }
+.search:focus-within { border-color: var(--focus); }
+.search input { flex: 1; min-width: 0; border: 0; padding: 0; height: 34px; background: transparent; color: white; color-scheme: dark; outline: none; }
+.search input::placeholder { color: #abbcd9; }
+.caption { margin: 22px 20px 6px; color: #afc0dd; font-size: 12px; }
+.caption span { font-variant-numeric: tabular-nums; }
+.list { overflow: auto; padding: 4px 12px 16px; }
+.list button {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 3px 10px; width: 100%; text-align: left;
+  padding: 11px 12px; height: auto; margin-bottom: 4px; color: #e3ebfe; border-radius: 10px;
+}
+.back:hover:enabled, .list button:hover:enabled { background: #ffffff10; }
+.list button[aria-pressed=true] { background: #2b4270; color: white; box-shadow: inset 3px 0 #80a6ff; }
+.list svg { color: #9fbaff; }
+.list strong, .list span { text-overflow: ellipsis; overflow: hidden; }
+.list strong { font-weight: 600; font-size: 14px; }
+.list span, .list p { grid-column: 2; color: #afbfdb; font-size: 12px; }
 .list p { text-align: center; }
-form { flex: 1; padding: 20px clamp(18px, 3vw, 48px) 24px; overflow: auto; }
-.status { color: #986020; font-size: 12px; }
-.warning { margin-top: 10px; padding: 8px 12px; color: #834c11; background: #fff6e6; border-radius: 7px; flex-wrap: wrap; }
-.warning button, .danger { margin-left: auto; }
-form label, .body-heading { margin: 14px 0 7px; font-weight: 500; justify-content: space-between; }
-form input, textarea { padding: 9px 11px; width: 100%; font-size: 14px; }
-form input:focus, .body-editor:focus-within, .search:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--soft); }
-.modes { display: flex; padding: 3px; background: var(--panel); border-radius: 7px; }
-.modes button { height: 26px; font-size: 12px; border: 0; background: transparent; color: var(--muted); }
-.modes button[aria-pressed=true] { color: var(--accent); background: white; box-shadow: 0 1px 4px #16352520; }
-.body-editor { display: flex; flex: 1; min-height: 200px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.workspace { flex: 1; }
+header { padding: 0 var(--gutter); }
+header > svg { color: var(--accent); }
+.references { padding-left: 16px; margin-left: 8px; border-left: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.status { margin-left: auto; margin-right: 8px; color: #90501c; font-size: 12px; }
+.status::before { content: ''; width: 7px; height: 7px; background: var(--warm); border-radius: 50%; }
+.primary { margin-left: auto; }
+.status + .primary { margin-left: 0; }
+small { background: #ffffff20; font-weight: 400; border-radius: 5px; padding: 0 5px; }
+form {
+  flex: 1; margin: 22px var(--gutter) 26px; padding: 22px clamp(22px, 3vw, 52px) 28px; overflow: auto;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+}
+.warning { margin-bottom: 12px; padding: 8px 12px; color: #834c11; background: #fff6e6; border-radius: 8px; flex-wrap: wrap; }
+.warning button { margin-left: auto; background: var(--paper); }
+.heading, .body-heading { min-height: 32px; justify-content: space-between; }
+.body-heading { margin: 18px 0 10px; }
+form label, #body-label { font-weight: 600; }
+form input { padding: 8px 0 14px; font-size: 22px; font-weight: 600; border: 0; border-bottom: 1px solid var(--line); }
+form input::placeholder { color: #95a3ba; font-weight: 400; }
+form input:focus { outline: none; border-color: var(--accent); }
+.body-editor:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--soft); }
+.modes { display: flex; padding: 3px; background: var(--panel); border-radius: 10px; }
+.modes button { height: 32px; gap: 6px; color: var(--muted); }
+.modes button:hover:enabled { color: var(--accent); }
+.modes button[aria-pressed=true] { color: var(--accent); background: var(--paper); box-shadow: 0 1px 5px #2033541a; }
+.body-editor { display: flex; flex: 1; min-height: 200px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.body-editor :deep(.format) { border-radius: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .body-editor :deep(.scroll) { padding-inline: 18px; }
-textarea { flex: 1; border: 0; outline: none; resize: none; padding: 14px 18px; line-height: 1.8; font-family: Consolas, monospace; }
-.primary { color: white; background: var(--accent); border: 0; }
-.primary:hover:not(:disabled) { color: white; background: var(--accent); filter: brightness(.92); }
-.danger { color: #b44038; border: 0; padding: 0 7px; }
+textarea { flex: 1; border: 0; outline: none; resize: none; padding: 14px 18px; font: 14px/1.8 Consolas, monospace; }
+.danger { color: #ac443f; padding: 0 8px; font-size: 12px; }
 .danger:hover:not(:disabled) { color: #a2322b; background: #fff1ef; }
-@media (max-width: 680px) {
-  header, form, aside { padding: 12px; }
-  small { display: none; }
-  aside { width: 32%; }
-  .heading { flex-wrap: wrap; }
+@media (max-width: 1150px), (max-height: 740px) {
+  .manager { --gutter: 18px; }
+  form { margin-block: 14px 18px; padding: 14px 22px 20px; }
+  .body-heading { margin-block: 12px 8px; }
 }
 </style>

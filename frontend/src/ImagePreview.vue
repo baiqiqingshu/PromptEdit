@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Image as ImageIcon, ImageOff, X } from 'lucide-vue-next'
+import { Image as ImageIcon, ImageOff, Loader2, X } from 'lucide-vue-next'
 import { imagePath } from './imagePaths.js'
 
 const dialog = ref(null)
@@ -56,6 +56,7 @@ onUnmounted(() => {
     <header>
       <ImageIcon :size="18" />
       <strong>图片预览</strong>
+      <span :title="path">{{ path.split(/[\\/]/).pop() }}</span>
       <button autofocus aria-label="关闭预览" title="关闭 (Esc)" @click="dialog.close()">
         <X :size="18" />
       </button>
@@ -63,7 +64,7 @@ onUnmounted(() => {
     <div class="stage">
       <img v-if="src" :src="src" :alt="path" @error="fail()" />
       <div v-else-if="error" role="alert"><ImageOff :size="28" />{{ error }}</div>
-      <span v-else role="status">正在读取图片…</span>
+      <span v-else role="status"><Loader2 :size="24" />正在读取图片…</span>
     </div>
     <footer>{{ path }}</footer>
   </dialog>
@@ -71,30 +72,45 @@ onUnmounted(() => {
 
 <style scoped>
 dialog {
+  --focus: #abc6ff;
+  --scroll-thumb: #647797;
+  --scroll-hover: #90a4c6;
   width: min(1120px, 92vw);
   height: 88vh;
   padding: 0;
   border: none;
-  border-radius: 16px;
-  color: var(--ink);
-  box-shadow: 0 24px 80px #091c1855;
+  border-radius: 14px;
+  color: #f4f7ff;
+  background: var(--nav);
+  box-shadow: 0 24px 80px #050e2366, 0 0 0 1px #ffffff24;
 }
 dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
-dialog::backdrop { background: #10252099; backdrop-filter: blur(5px); }
+dialog::backdrop { background: #09152db3; backdrop-filter: blur(4px); }
 header, button { display: flex; align-items: center; }
-header { gap: 9px; padding: 11px 16px; color: var(--accent); }
-button { margin-left: auto; padding: 7px; border-radius: 8px; color: var(--muted); }
-button:hover { color: var(--ink); background: var(--soft); }
+header { min-width: 0; gap: 10px; height: 60px; padding: 0 18px; }
+header > svg { flex: none; color: #a7c1ff; }
+strong { flex: none; font-size: 15px; }
+header span {
+  margin-left: 6px; padding-left: 16px; border-left: 1px solid #ffffff30;
+  color: #c3d1eb; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+button { flex: none; margin-left: auto; padding: 8px; border-radius: 8px; background: #ffffff10; }
+button:hover { background: #ffffff24; }
 .stage {
   display: grid;
   place-items: center;
   grid-template: 100% / 100%;
-  background: var(--panel);
-  border-block: 1px solid var(--line);
-  color: var(--muted);
+  background: #0b162d;
+  border-block: 1px solid #ffffff17;
+  color: #bac9e4;
 }
 img { width: 100%; height: 100%; object-fit: contain; }
-[role="alert"] { display: grid; justify-items: center; gap: 12px; padding: 20px; color: #922e20; }
+[role="alert"], [role="status"] { display: grid; justify-items: center; gap: 12px; padding: 20px; }
+[role="alert"] svg { color: var(--warm); }
+@media (prefers-reduced-motion: no-preference) {
+  [role="status"] svg { animation: spin 1s linear infinite; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 footer, [role="alert"] { overflow-wrap: anywhere; overflow: auto; max-height: 100%; }
-footer { padding: 12px 18px; max-height: 18vh; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+footer { padding: 12px 18px; max-height: 18vh; color: #bac9e4; font-size: 13px; white-space: pre-wrap; user-select: text; }
 </style>

@@ -12,6 +12,8 @@ try {
         'PromptTree.exe'             = Join-Path $bin 'PromptTree.exe'
         'prompttree-cli.exe'         = Join-Path $bin 'prompttree-cli.exe'
         'README.md'                  = Join-Path $PSScriptRoot 'README.md'
+        'DAWNUI-LICENSE.md'          = Join-Path $PSScriptRoot 'DAWNUI-LICENSE.md'
+        'Install-Skill.ps1'          = Join-Path $PSScriptRoot 'Install-Skill.ps1'
         'skills/prompttree/SKILL.md' = Join-Path $PSScriptRoot '.agents\skills\prompttree\SKILL.md'
     }
 
@@ -38,6 +40,11 @@ try {
     } finally { $stream.Dispose() }
 
     Get-FileHash -LiteralPath $package -Algorithm SHA256 | Format-List Algorithm, Hash, Path
+    try {
+        & ($files['Install-Skill.ps1']) -SyncOnly
+    } catch {
+        Write-Warning "Package created, but skill sync failed: $_"
+    }
 } finally {
     Pop-Location
 }

@@ -12,7 +12,7 @@ import {
 } from 'lucide-vue-next'
 import { ImagePathDecoration } from './imagePathDecoration.js'
 
-const props = defineProps({ modelValue: { type: String, required: true } })
+const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
 const emit = defineEmits(['update:modelValue'])
 
 // File paths on their own lines are literal, including UNC prefixes and underscores.
@@ -171,15 +171,16 @@ const tools = [
 </script>
 
 <template>
-  <div class="rich-body">
+  <div class="rich-body" :class="{ task }">
     <div v-if="editor" class="format" role="group" aria-label="正文格式">
       <button v-for="[label, icon, name, command, attrs] in tools" :key="label"
+        :class="{ divider: ['bold', 'bulletList', 'code'].includes(name) }"
         type="button" :title="label" :aria-label="label" :aria-pressed="editor.isActive(name, attrs)"
         @mousedown.prevent @click="editor.chain().focus()[command](attrs).run()">
         <component :is="icon" :size="16" />
       </button>
     </div>
-    <EditorContent class="scroll" :editor="editor" />
+    <EditorContent class="scroll" :class="{ empty: task && !modelValue }" :editor="editor" />
   </div>
 </template>
 
@@ -188,11 +189,42 @@ const tools = [
 .format { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; background: var(--panel); border-radius: 7px; }
 .format button { display: grid; place-items: center; color: var(--muted); width: 28px; height: 27px; border-radius: 5px; }
 .format button:hover, .format button[aria-pressed=true] { color: var(--accent); background: var(--soft); }
+.task { min-height: 180px; }
+.task .format {
+  padding: 7px 0; border-block: 1px solid var(--line);
+  border-radius: 0; background: none; gap: 3px;
+}
+.task .format button {
+  width: 32px; height: 32px; border-radius: 8px;
+  color: #465977; position: relative;
+}
+.task .format button:hover, .task .format button[aria-pressed=true] { color: var(--accent); }
+.task .divider { margin-left: 16px; }
+.task .divider::before {
+  content: ""; position: absolute; left: -10px; width: 1px; height: 17px;
+  background: var(--line);
+}
+@container sheet (max-width: 440px) {
+  .task .format { gap: 1px; }
+  .task .format button { width: 28px; }
+  .task .divider { margin-left: 10px; }
+  .task .divider::before { left: -6px; }
+}
+@container sheet (max-width: 350px) {
+  .task .format { flex-wrap: nowrap; overflow-x: auto; }
+  .task .format button { flex-shrink: 0; }
+  .task .format button:focus-visible { outline-offset: -2px; }
+}
 .scroll { flex: 1; min-height: 0; overflow: auto; }
 .scroll :deep(.tiptap) {
   --wails-drop-target: drop;
   min-height: 100%; padding: 12px 6px 24px 0; outline: none; user-select: text;
   font-size: 15px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.task .scroll :deep(.tiptap) { padding-top: 18px; line-height: 1.95; caret-color: var(--accent); }
+.task .empty :deep(.tiptap > p:only-child::before) {
+  content: "在这里编写提示词…"; color: var(--muted); opacity: .75;
+  float: left; height: 0; pointer-events: none;
 }
 .scroll :deep(.wails-drop-target-active) { background: var(--soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
 .scroll :deep(p) { margin: 0; }
