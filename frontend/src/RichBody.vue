@@ -14,6 +14,7 @@ import {
   Quote, SquareCode, Strikethrough
 } from 'lucide-vue-next'
 import { ImagePathDecoration } from './imagePathDecoration.js'
+import { parseOrderedPrompt } from './orderedPrompt.js'
 
 const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
 const emit = defineEmits(['update:modelValue'])
@@ -69,28 +70,49 @@ function serialize(instance) {
   return instance.markdown.serialize(doc)
 }
 
+function selectsBody({ doc, selection }) {
+  return !selection.empty && selection.from <= Selection.atStart(doc).from &&
+    selection.to >= Selection.atEnd(doc).to
+}
+
 function pasteText(view, text) {
   const { doc, schema, selection, storedMarks, tr } = view.state
   const { $from, $to } = selection
   const inCode = $from.parent.type.spec.code && $from.sameParent($to)
-  const wholeBody = !inCode && !selection.empty &&
-    selection.from <= Selection.atStart(doc).from && selection.to >= Selection.atEnd(doc).to
+  const parsed = !inCode && parseOrderedPrompt(editor.value.markdown, text)
+  const wholeBody = !inCode && selectsBody(view.state)
   const blank = doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph &&
-    !doc.firstChild.content.size && !storedMarks?.length
+    !doc.firstChild.content.size && (!!parsed || !storedMarks?.length)
 
   // Replace block wrappers too when the entire body was selected.
-  if (wholeBody) tr.setSelection(new AllSelection(doc))
-  const nodes = []
-  if (inCode) {
-    nodes.push(schema.text(text.replace(/\r\n?/g, '\n')))
+  if (wholeBody || (parsed && blank)) tr.setSelection(new AllSelection(doc))
+  let content
+  if (parsed) {
+    // A closed slice keeps the list wrapper even when splitting a paragraph.
+    content = schema.nodeFromJSON(parsed).content
+  } else if (inCode) {
+    content = Fragment.from(schema.text(text.replace(/\r\n?/g, '\n')))
   } else {
+    const nodes = []
     const marks = wholeBody ? [] : storedMarks ?? $from.marks()
     text.split(/\r\n?|\n/).forEach((line, i) => {
       if (i) nodes.push(schema.nodes.hardBreak.create())
       if (line) nodes.push(schema.text(line, marks))
     })
+    content = Fragment.fromArray(nodes)
   }
-  tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0))
+  tr.replaceSelection(new Slice(content, 0, 0))
+  // Splitting a paragraph can leave the caret at the start of the original suffix.
+  const { $cursor } = tr.selection
+  const last = content.lastChild
+  if (last?.type === schema.nodes.orderedList && $cursor?.parent.type === schema.nodes.paragraph &&
+      !$cursor.parentOffset) {
+    const end = tr.doc.resolve($cursor.before())
+    if (end.pos - last.nodeSize >= tr.mapping.map(selection.from, -1) && end.nodeBefore?.eq(last)) {
+      const inside = Selection.findFrom(end, -1, true)
+      if (inside && inside.from > end.pos - last.nodeSize) tr.setSelection(inside)
+    }
+  }
   if (blank || wholeBody) tr.setMeta('rawBodyPaste', text).setMeta('preventUpdate', true)
   view.dispatch(closeHistory(tr).scrollIntoView())
 }
@@ -127,6 +149,18 @@ const editor = useEditor({
         event.preventDefault()
         return true
       },
+      copy(view, event) {
+        if (!event.clipboardData || !selectsBody(view.state)) return false
+        let hasList = false
+        view.state.doc.descendants(node => {
+          if (node.type === view.state.schema.nodes.orderedList) hasList = true
+          return !hasList
+        })
+        if (!hasList) return false
+        event.clipboardData.setData('text/plain', current)
+        event.preventDefault()
+        return true
+      },
       paste(view, event) {
         event.preventDefault()
         const text = event.clipboardData?.getData('text/plain')
@@ -149,7 +183,7 @@ function load(value) {
   current = value
   const instance = editor.value
   if (!instance) return
-  const doc = instance.markdown.parse(value)
+  const doc = parseOrderedPrompt(instance.markdown, value) ?? instance.markdown.parse(value)
   if (!doc.content.length) doc.content.push({ type: 'paragraph' })
   instance.chain().setMeta('addToHistory', false).setContent(doc, { emitUpdate: false }).run()
 }
@@ -275,6 +309,7 @@ const tools = [
 .scroll :deep(h2) { font-size: 1.32em; }
 .scroll :deep(h3) { font-size: 1.15em; }
 .scroll :deep(:is(ul,ol)) { padding-left: 1.65em; margin: .25em 0; }
+.scroll :deep(ol) { list-style: decimal outside; padding-left: 2.25em; }
 .scroll :deep(blockquote) { margin: .5em 0; border-left: 3px solid var(--accent); padding-left: 1em; color: var(--muted); }
 .scroll :deep(code), .scroll :deep(pre) { font: .93em/1.65 Consolas, monospace; background: var(--panel); border-radius: 5px; padding: 2px 4px; }
 .scroll :deep(pre) { padding: 12px; white-space: pre-wrap; margin: .5em 0; }

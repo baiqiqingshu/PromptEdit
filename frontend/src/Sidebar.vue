@@ -14,7 +14,7 @@ import {
 } from 'lucide-vue-next'
 
 defineEmits(['templates', 'storage'])
-const { state, selected, select, run } = inject('workspace')
+const { state, selected, select, run, flush } = inject('workspace')
 const nodes = computed(() => state.value.nodes)
 const byId = computed(() => new Map(nodes.value.map(n => [n.id, n])))
 const children = computed(() => {
@@ -92,10 +92,94 @@ const mode = ref('')
 const title = ref('')
 const destination = ref('')
 const busy = ref(false)
+const multi = ref(false)
+const checked = ref(new Set())
+const partial = computed(() => {
+  const ids = new Set()
+  for (const id of checked.value) {
+    let parent = byId.value.get(id)?.parentId
+    while (parent && !checked.value.has(parent) && !ids.has(parent)) {
+      ids.add(parent)
+      parent = byId.value.get(parent)?.parentId
+    }
+  }
+  return ids
+})
+const hiddenCount = computed(() => checked.value.size - rows.value.filter(({ node }) => checked.value.has(node.id)).length)
+function setMulti(enabled) {
+  popup.value = ''
+  endDrag()
+  checked.value.clear()
+  multi.value = enabled
+}
+function checkNode(node) {
+  if (busy.value) return
+  const ids = checked.value
+  const remove = ids.has(node.id)
+  function visit(id) {
+    if (remove) ids.delete(id)
+    else ids.add(id)
+    // 使用整棵树，不能仅遍历筛选或展开后的行。
+    for (const child of children.value.get(id) || []) visit(child.id)
+  }
+  visit(node.id)
+  if (remove) for (const p of ancestors(node)) ids.delete(p.id)
+}
+watch(nodes, list => {
+  const ids = checked.value
+  if (!ids.size) return
+  for (const id of ids) if (!byId.value.has(id)) ids.delete(id)
+  // 外部新增或移入的子项不自动勾选，只撤销不再完整的父项。
+  for (const node of list) {
+    if (!ids.has(node.id) && ids.has(node.parentId)) {
+      for (const p of ancestors(node)) ids.delete(p.id)
+    }
+  }
+})
+
+const batchDialog = ref(null)
+const batch = ref(null)
+async function prepareDelete() {
+  if (busy.value || !checked.value.size) return
+  popup.value = ''
+  busy.value = true
+  try {
+    await flush()
+    const items = nodes.value.filter(n => checked.value.has(n.id))
+    if (!items.length) return
+    batch.value = {
+      ids: items.map(n => n.id),
+      revision: state.value.revision,
+      topics: items.filter(n => n.kind === 'topic').length,
+      history: state.value.history.filter(h => checked.value.has(h.nodeId)).length,
+      hidden: hiddenCount.value,
+      names: items.map(n => [...ancestors(n), n].map(item => item.title || '未命名').join(' / ')),
+    }
+  } catch { return /* App 已提示 */ }
+  finally { busy.value = false }
+  await nextTick()
+  batchDialog.value.showModal()
+}
+async function deleteBatch() {
+  if (busy.value || !batch.value) return
+  const { ids, revision } = batch.value
+  busy.value = true
+  try {
+    // workspace.publish 会保留当前节点，或在它被删除时选择剩余任务、专题或空态。
+    await run({ op: 'deleteMany', ids }, revision)
+    setMulti(false)
+  } catch { /* App 已提示；保留勾选，重新确认时再获取快照。 */ }
+  finally {
+    busy.value = false
+    batchDialog.value.close()
+  }
+}
+
 const dragType = 'application/x-prompttree-node'
 const dragging = ref('')
 const hint = ref(null)
 function startDrag(event, node) {
+  if (multi.value) return event.preventDefault()
   popup.value = ''
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData(dragType, node.id)
@@ -125,6 +209,7 @@ function dropPosition(event, node, source) {
   return { zone, parentId, beforeId }
 }
 async function handleDrag(event, node) {
+  if (multi.value) return
   const source = byId.value.get(dragging.value)
   if (!source || !event.dataTransfer.types.includes(dragType)) return
   event.stopPropagation()
@@ -193,6 +278,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', closePopup)
 })
 function menu(event, node) {
+  if (multi.value) return
   const box = event.currentTarget.getBoundingClientRect()
   const context = event.type === 'contextmenu'
   const left = context ? event.clientX : box.right - 155
@@ -255,8 +341,10 @@ async function submit() {
     <div v-if="mini" class="rail">
       <button title="搜索" aria-label="搜索" :class="{ chosen: query.trim() }" @click="openFilter(false)"><Search :size="17" /></button>
       <button title="标签筛选" aria-label="标签筛选" :class="{ chosen: tag }" @click="openFilter(true)"><Tags :size="17" /></button>
-      <button title="新建专题" aria-label="新建专题" @click="create('topic')"><FolderPlus :size="18" /></button>
-      <button class="add" title="新建任务" aria-label="新建任务" @click="create('task')"><Plus :size="20" /></button>
+      <template v-if="!multi">
+        <button title="新建专题" aria-label="新建专题" @click="create('topic')"><FolderPlus :size="18" /></button>
+        <button class="add" title="新建任务" aria-label="新建任务" @click="create('task')"><Plus :size="20" /></button>
+      </template>
     </div>
     <!-- 保持树挂载且视口尺寸不变，收起时保留筛选与滚动位置。 -->
     <div class="browser fade" :inert="mini">
@@ -278,12 +366,26 @@ async function submit() {
     <div class="section" :class="{ inside: hint?.zone === 'root' }"
       @dragover="handleDrag($event)" @drop="handleDrag($event)" @dragleave="leaveTarget">
       <strong>{{ dragging ? '拖到此处移至根级' : '工作空间' }}</strong>
-      <button title="新建专题" @click="create('topic')"><FolderPlus :size="17" /></button>
-      <button class="add" title="新建任务" @click="create('task')"><Plus :size="20" /></button>
+      <template v-if="!multi">
+        <button class="text" :disabled="busy || !nodes.length" @click="setMulti(true)">多选</button>
+        <button title="新建专题" @click="create('topic')"><FolderPlus :size="17" /></button>
+        <button class="add" title="新建任务" @click="create('task')"><Plus :size="20" /></button>
+      </template>
+      <template v-else>
+        <button class="text" :disabled="busy || !checked.size" @click="checked.clear()">清空</button>
+        <button class="text" :disabled="busy" @click="setMulti(false)">退出多选</button>
+      </template>
+    </div>
+    <div v-if="multi" class="batch">
+      <div aria-live="polite">已选 {{ checked.size }} 项
+        <div v-if="filtering || hiddenCount" class="warning">其中隐藏 {{ hiddenCount }} 项</div>
+      </div>
+      <button :disabled="busy || !checked.size" @click="prepareDelete"><Trash2 :size="14" />批量删除</button>
+      <span>勾选父项将包含所有子项，包括隐藏项。</span>
     </div>
     <nav ref="tree" aria-label="专题和任务" @scroll="popup = ''">
       <div v-for="{ node, depth, branch, open } in rows" :key="node.id"
-        class="row" :draggable="!busy"
+        class="row" :draggable="!busy && !multi"
         :class="[{ current: node.id === selected?.id, dragging: dragging === node.id }, hint?.id === node.id && hint.zone]"
         @dragstart="startDrag($event, node)" @dragend="endDrag" @dragleave="leaveTarget"
         @dragover="handleDrag($event, node)" @drop="handleDrag($event, node)"
@@ -293,18 +395,20 @@ async function submit() {
           <ChevronRight :size="14" :class="{ open }" />
         </button>
         <span v-else class="arrow"></span>
-        <button class="node" :title="node.title" :aria-current="node.id === selected?.id" @click="select(node.id)">
+        <input v-if="multi" type="checkbox" :checked="checked.has(node.id)" :indeterminate="partial.has(node.id)"
+          :aria-label="`选择${node.title || '未命名'}`" :disabled="busy" @change="checkNode(node)" />
+        <button class="node" :title="node.title" :aria-current="node.id === selected?.id" @click="multi ? checkNode(node) : select(node.id)">
           <component :is="node.kind === 'topic' ? (open ? FolderOpen : Folder) : FileText" :size="16" />
           <span class="truncate">{{ node.title || '未命名' }}</span>
         </button>
-        <div class="actions">
+        <div v-if="!multi" class="actions">
           <button title="新建子任务" @click="create('task', node.id)"><Plus :size="15" /></button>
           <button title="更多操作" @click="menu($event, node)"><Ellipsis :size="16" /></button>
         </div>
       </div>
       <div v-if="!rows.length" class="empty">
         <template v-if="filtering">未找到匹配项<button @click="reset">清除筛选</button></template>
-        <template v-else>工作空间为空<button @click="create('topic')"><FolderPlus :size="15" />新建专题</button></template>
+        <template v-else>工作空间为空<button v-if="!multi" @click="create('topic')"><FolderPlus :size="15" />新建专题</button></template>
       </div>
     </nav>
     </div>
@@ -322,6 +426,21 @@ async function submit() {
         <button class="danger" :disabled="children.has(target.id)" :title="children.has(target.id) ? '请先移动或删除子项' : ''" @click="manage('remove')"><Trash2 />删除</button>
       </div>
     </Teleport>
+    <dialog ref="batchDialog" aria-labelledby="batch-title" @cancel="busy && $event.preventDefault()" @close="batch = null">
+      <template v-if="batch">
+        <h3 id="batch-title">确认批量删除 {{ batch.ids.length }} 项？</h3>
+        <p>将删除 {{ batch.topics }} 个专题、{{ batch.ids.length - batch.topics }} 个任务及 {{ batch.history }} 条历史记录。</p>
+        <p v-if="batch.hidden" class="danger">其中 {{ batch.hidden }} 项因筛选或折叠而隐藏，也会被删除。</p>
+        <ul tabindex="0" aria-label="待删除项目">
+          <li v-for="(name, index) in batch.names" :key="batch.ids[index]">{{ name }}</li>
+        </ul>
+        <p class="danger">此操作不可撤销。</p>
+        <div class="buttons">
+          <button type="button" autofocus :disabled="busy" @click="batchDialog.close()">取消</button>
+          <button class="confirm remove" :disabled="busy" @click="deleteBatch">确认删除</button>
+        </div>
+      </template>
+    </dialog>
     <dialog ref="dialog" aria-labelledby="manage-title" @cancel="busy && $event.preventDefault()">
       <form @submit.prevent="submit">
         <h3 id="manage-title">{{ labels[mode] }}</h3>
@@ -384,6 +503,12 @@ svg { flex-shrink: 0; }
 .section { margin: 19px 15px 7px 20px; gap: 5px; color: var(--subtle); }
 strong { flex: 1; font-size: 12px; letter-spacing: .6px; }
 .section button { width: 32px; height: 32px; }
+.section .text { width: auto; padding: 0 7px; }
+.batch { margin: 0 15px 8px; padding: 9px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 7px; background: #ffffff0a; border-radius: 8px; }
+.batch span { grid-column: 1 / -1; font-size: 12px; color: var(--subtle); }
+.batch .warning { color: var(--warm); font-size: 12px; }
+.batch button { color: #ffacac; background: #ff62621a; padding: 7px; gap: 5px; }
+.row input { width: 15px; height: 15px; margin: 0 8px 0 0; accent-color: var(--accent); color-scheme: dark; cursor: pointer; }
 .add, .confirm, .row.current { color: white; background: var(--accent); }
 .add:enabled:hover, .confirm:enabled:hover { background: #406bef; }
 nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px; scrollbar-width: thin; }
@@ -434,6 +559,7 @@ dialog::backdrop { background: #101d3766; }
 h3 { font-size: 18px; margin: 0 0 16px; }
 dialog input, select { width: 100%; border: 1px solid var(--line); padding: 9px 12px; border-radius: 8px; background: var(--paper); }
 dialog p { line-height: 1.7; overflow-wrap: anywhere; }
+dialog ul { max-height: 30vh; overflow: auto; overflow-wrap: anywhere; background: var(--soft); border-radius: 8px; padding: 8px 12px; line-height: 1.8; list-style: none; }
 .buttons { justify-content: end; margin-top: 22px; gap: 8px; }
 .buttons button { height: 36px; padding: 0 18px; border-radius: 8px; }
 .buttons button[type="button"] { border: 1px solid var(--line); }

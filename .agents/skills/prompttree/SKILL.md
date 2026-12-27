@@ -46,7 +46,7 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 
 先 `list` 核对目标，重名时按父节点和 ID 区分。每次成功返回完整 `state`（`revision`、`nodes`、`templates`、`history`），部分操作另有顶层 `id` 或 `text`。ID 是字符串，时间为 RFC3339。写操作建议附上最近响应的 `state.revision` 作为请求顶层 `revision`；冲突时重新 `list`，核对变化再决定是否重试，不强行覆盖。
 
-以下示例中的 ID 要替换为实际值，写请求示例省略了可选的 `revision`。
+以下示例中的 ID 和版本号要替换为实际值。`deleteMany` 必须传数字 `revision`，其他写请求示例省略了可选的 `revision`。
 
 | 操作 | JSON 请求 | 说明 |
 | --- | --- | --- |
@@ -56,11 +56,24 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 | 编辑节点 | `{"op":"update","id":"节点ID","title":"新标题","body":"正文","tags":["周报"],"templateIds":["模板ID"]}` | 只传要修改的字段。专题正文是说明，不能关联模板。数组传完整新值，`[]` 清空。 |
 | 移动或排序 | `{"op":"move","id":"节点ID","parentId":"目标父ID","beforeId":"下一兄弟ID"}` | 必须显式传 `parentId`，根目录用 `""`。省略 `beforeId` 或传 `""` 追加到末尾。 |
 | 删除节点 | `{"op":"delete","id":"节点ID"}` | 只允许删除叶节点，同时删除该任务全部历史，先确认目标，不自动递归删除。 |
+| 批量删除节点 | `{"op":"deleteMany","ids":["专题ID","子专题ID","任务ID"],"revision":12}` | `ids` 必须是非空字符串数组，显式包含所有待删节点及其全部后代，重复 ID 按一次处理。先按下方流程确认。 |
 | 新建模板 | `{"op":"template","title":"格式","body":"请用表格输出。"}` | 从返回的 `state.templates` 核对模板 ID。 |
 | 修改模板 | `{"op":"template","id":"模板ID","title":"格式","body":"请分条输出。"}` | 同时提供标题和正文，注意影响引用该模板的任务。 |
 | 删除模板 | `{"op":"deleteTemplate","id":"模板ID"}` | 确认后删除，同时移除节点中的引用。 |
 | 预览 | `{"op":"preview","id":"任务ID"}` | 读取 `text`，不记录历史。按 `templateIds` 顺序拼接模板，再接正文。 |
 | 保存版本 | `{"op":"snapshot","id":"任务ID"}` | 返回 `text` 并记录历史。编辑草稿用 `update`；需要记录复制或保存版本时才调用此操作。 |
+
+## 删除前确认与批量删除
+
+1. 先确保桌面端草稿已保存，再 `list`。用完整的 `state.nodes` 按 `parentId` 核对所有层级，包括筛选隐藏的节点。不能只传父 ID 让后端递归删除，也不要自行扩大用户指定的范围。
+2. 删除前向用户逐项列出全部受影响的专题和任务（路径、标题、ID），按 `state.history` 的 `nodeId` 列出各任务将删除的历史条数，汇总专题、任务、历史总数。说明模板和附件文件不会删除。**得到用户对完整清单的明确确认后才可删除**；范围不清或未确认时停止。
+3. 单个叶节点可用 `delete`。批量操作只提交一次 `deleteMany`，使用已确认的全部节点 ID 和生成清单时的 `state.revision`（即使为 `0` 也必须传）。例如，沿用该次 `list` 的 `$r`，替换示例 ID 后执行：
+
+```powershell
+$r = Invoke-PromptTree @{ op='deleteMany'; ids=@('专题ID','子专题ID','任务ID'); revision=$r.state.revision }
+```
+
+成功后用返回的 `state` 核对节点及对应历史已一并删除。空集、未知 ID、遗漏任何后代、缺少版本或版本冲突都会整组拒绝。失败后重新 `list`，重新列明影响并取得明确确认，不自动补齐后代、换版本重试或拆成多次删除。
 
 ## 移动与排序
 

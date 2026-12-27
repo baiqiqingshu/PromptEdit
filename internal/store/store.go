@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -46,6 +47,7 @@ type request struct {
 	Op          string   `json:"op"`
 	Revision    *uint64  `json:"revision"`
 	ID          string   `json:"id"`
+	IDs         []string `json:"ids"`
 	Kind        string   `json:"kind"`
 	ParentID    *string  `json:"parentId"`
 	BeforeID    string   `json:"beforeId"`
@@ -154,6 +156,50 @@ func (s *State) compose(n Node) (string, error) {
 	return strings.Join(parts, "\n\n"), nil
 }
 
+func (s *State) deleteNodes(q request) error {
+	ids := q.IDs
+	if q.Op == "delete" {
+		ids = []string{q.ID}
+	} else if q.Revision == nil {
+		return errors.New("批量删除必须提供 revision")
+	}
+	if len(ids) == 0 {
+		return errors.New("删除节点列表不能为空")
+	}
+	selected := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			return errors.New("节点不存在")
+		}
+		selected[id] = false
+	}
+
+	// 检查每条父子边即可确保所有层级的后代都已显式选中。
+	clearHistory := q.Op == "deleteMany"
+	for _, n := range s.Nodes {
+		if _, ok := selected[n.ID]; ok {
+			selected[n.ID] = true
+			clearHistory = clearHistory || n.Kind == "task"
+		} else if _, ok := selected[n.ParentID]; ok {
+			if q.Op == "delete" {
+				return errors.New("仅可删除没有子节点的节点")
+			}
+			return fmt.Errorf("删除列表缺少子节点：%s", n.ID)
+		}
+	}
+	for _, found := range selected {
+		if !found {
+			return errors.New("节点不存在")
+		}
+	}
+
+	s.Nodes = slices.DeleteFunc(s.Nodes, func(n Node) bool { return selected[n.ID] })
+	if clearHistory {
+		s.History = slices.DeleteFunc(s.History, func(h History) bool { return selected[h.NodeID] })
+	}
+	return nil
+}
+
 func (s *State) apply(q request, out *response) error {
 	switch q.Op {
 	case "list":
@@ -184,7 +230,9 @@ func (s *State) apply(q request, out *response) error {
 		return nil
 	case "template", "deleteTemplate":
 		return s.editTemplate(q, out)
-	case "update", "move", "delete", "preview", "snapshot":
+	case "delete", "deleteMany":
+		return s.deleteNodes(q)
+	case "update", "move", "preview", "snapshot":
 		i := s.nodeIndex(q.ID)
 		if i < 0 {
 			return errors.New("节点不存在")
@@ -228,22 +276,6 @@ func (s *State) apply(q request, out *response) error {
 				n.TemplateIDs = q.TemplateIDs
 			}
 			n.UpdatedAt = now()
-		case "delete":
-			for _, child := range s.Nodes {
-				if child.ParentID == n.ID {
-					return errors.New("仅可删除没有子节点的节点")
-				}
-			}
-			if n.Kind == "task" {
-				kept := s.History[:0]
-				for _, h := range s.History {
-					if h.NodeID != n.ID {
-						kept = append(kept, h)
-					}
-				}
-				s.History = kept
-			}
-			s.Nodes = append(s.Nodes[:i], s.Nodes[i+1:]...)
 		default:
 			text, err := s.compose(*n)
 			if err != nil {

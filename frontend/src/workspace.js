@@ -164,10 +164,14 @@ export function useWorkspace(confirmClose) {
     })
   }
 
-  function run(payload) {
+  function run(payload, expectedRevision) {
     return enqueue(async () => {
       while (draft) await drain()
-      const response = await request({ ...payload, revision: saved.revision })
+      const revision = saved.revision
+      if (expectedRevision !== undefined && expectedRevision !== revision) {
+        throw new Error('数据版本已变化，本次操作未执行。请核对最新内容后重新确认。')
+      }
+      const response = await request({ ...payload, revision })
       merge(response.state)
       return response
     })
