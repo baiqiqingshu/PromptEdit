@@ -40,7 +40,7 @@ function move(id, offset) {
     <div class="scroll">
       <section v-for="group in groups" :key="group.title">
         <h3>{{ group.title }} <span>{{ group.items.length }}</span></h3>
-        <p v-if="group.active" class="hint">勾选后按顺序追加到正文末尾</p>
+        <p v-if="group.active" class="hint">按顺序放在正文前，模板之间空一行</p>
         <p v-if="!group.items.length" class="empty">
           {{ group.active ? '暂未选择模板' : templates.length ? '所有模板均已选用' : '暂无可用模板' }}
           <button v-if="!group.active && !templates.length" @click="$emit('manage')">创建模板</button>

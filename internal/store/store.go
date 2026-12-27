@@ -48,6 +48,7 @@ type request struct {
 	ID          string   `json:"id"`
 	Kind        string   `json:"kind"`
 	ParentID    *string  `json:"parentId"`
+	BeforeID    string   `json:"beforeId"`
 	Title       *string  `json:"title"`
 	Body        *string  `json:"body"`
 	Tags        []string `json:"tags"`
@@ -106,6 +107,36 @@ func (s *State) checkParent(n Node) error {
 	return nil
 }
 
+func (s *State) move(from int, q request) error {
+	if q.ParentID == nil {
+		return errors.New("移动节点必须指定 parentId，根目录使用空字符串")
+	}
+	n := s.Nodes[from]
+	n.ParentID = *q.ParentID
+	if err := s.checkParent(n); err != nil {
+		return err
+	}
+
+	before := len(s.Nodes)
+	if q.BeforeID != "" {
+		before = s.nodeIndex(q.BeforeID)
+		if before < 0 || before == from || s.Nodes[before].ParentID != n.ParentID {
+			return errors.New("beforeId 必须指向目标父级下的其他节点")
+		}
+	}
+
+	// 子树通过 parentId 关联，只移动当前节点，保留其他节点的相对顺序。
+	if from < before {
+		copy(s.Nodes[from:before-1], s.Nodes[from+1:before])
+		before--
+	} else {
+		copy(s.Nodes[before+1:from+1], s.Nodes[before:from])
+	}
+	n.UpdatedAt = now()
+	s.Nodes[before] = n
+	return nil
+}
+
 func (s *State) compose(n Node) (string, error) {
 	parts := make([]string, 0, len(n.TemplateIDs)+1)
 	for _, id := range n.TemplateIDs {
@@ -114,7 +145,7 @@ func (s *State) compose(n Node) (string, error) {
 			return "", fmt.Errorf("模板不存在：%s", id)
 		}
 		if body := s.Templates[i].Body; strings.TrimSpace(body) != "" {
-			parts = append(parts, body)
+			parts = append(parts, strings.Trim(body, "\r\n"))
 		}
 	}
 	if strings.TrimSpace(n.Body) != "" {
@@ -153,7 +184,7 @@ func (s *State) apply(q request, out *response) error {
 		return nil
 	case "template", "deleteTemplate":
 		return s.editTemplate(q, out)
-	case "update", "delete", "preview", "snapshot":
+	case "update", "move", "delete", "preview", "snapshot":
 		i := s.nodeIndex(q.ID)
 		if i < 0 {
 			return errors.New("节点不存在")
@@ -170,6 +201,8 @@ func (s *State) apply(q request, out *response) error {
 			}
 		}
 		switch q.Op {
+		case "move":
+			return s.move(i, q)
 		case "update":
 			if q.ParentID != nil {
 				n.ParentID = *q.ParentID

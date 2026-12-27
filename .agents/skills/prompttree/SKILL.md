@@ -1,6 +1,6 @@
 ---
 name: prompttree
-description: 通过 PromptTree 本地 CLI 查询和编辑专题、提示词任务、标签与模板，预览拼接结果，保存或查看历史版本。
+description: 通过 PromptTree 本地 CLI 查询、编辑、移动和排序专题与提示词任务，管理标签与模板，预览拼接结果，保存或查看历史版本。
 ---
 
 # PromptTree 本地操作
@@ -51,13 +51,26 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 | 查询 | `{"op":"list"}` | 从 `state` 读取节点、模板和历史，可在本地按标题、标签等筛选。 |
 | 新建专题 | `{"op":"create","kind":"topic","parentId":"","title":"研究"}` | 空父 ID 表示根；专题只能放在根或其他专题下。标题可省略，返回 `id`。 |
 | 新建任务 | `{"op":"create","kind":"task","parentId":"专题ID","title":"周报"}` | 根任务使用空父 ID。标题可省略，返回 `id`。 |
-| 编辑或移动 | `{"op":"update","id":"节点ID","title":"新标题","body":"正文","tags":["周报"],"templateIds":["模板ID"],"parentId":""}` | 只传要修改的字段。专题正文是说明。数组传完整新值，`[]` 清空。移动时指定目标父 ID。 |
+| 编辑节点 | `{"op":"update","id":"节点ID","title":"新标题","body":"正文","tags":["周报"],"templateIds":["模板ID"]}` | 只传要修改的字段。专题正文是说明，不能关联模板。数组传完整新值，`[]` 清空。 |
+| 移动或排序 | `{"op":"move","id":"节点ID","parentId":"目标父ID","beforeId":"下一兄弟ID"}` | 必须显式传 `parentId`，根目录用 `""`。省略 `beforeId` 或传 `""` 追加到末尾。 |
 | 删除节点 | `{"op":"delete","id":"节点ID"}` | 只允许删除叶节点，同时删除该任务全部历史，先确认目标，不自动递归删除。 |
 | 新建模板 | `{"op":"template","title":"格式","body":"请用表格输出。"}` | 从返回的 `state.templates` 核对模板 ID。 |
 | 修改模板 | `{"op":"template","id":"模板ID","title":"格式","body":"请分条输出。"}` | 同时提供标题和正文，注意影响引用该模板的任务。 |
 | 删除模板 | `{"op":"deleteTemplate","id":"模板ID"}` | 确认后删除，同时移除节点中的引用。 |
-| 预览 | `{"op":"preview","id":"任务ID"}` | 读取 `text`，不记录历史。按 `templateIds` 顺序拼接模板，再接正文，跳过空白段，段间两个换行。 |
+| 预览 | `{"op":"preview","id":"任务ID"}` | 读取 `text`，不记录历史。按 `templateIds` 顺序拼接模板，再接正文。 |
 | 保存版本 | `{"op":"snapshot","id":"任务ID"}` | 返回 `text` 并记录历史。编辑草稿用 `update`；需要记录复制或保存版本时才调用此操作。 |
+
+## 移动与排序
+
+按 `state.nodes` 原顺序筛选相同 `parentId` 的节点，即为该层的兄弟顺序。移动只重排目标节点，后代通过 `parentId` 随之挂接，不要逐个移动后代。不能移入自身或自己的子树；专题只能移到根目录或其他专题下。
+
+- 同级排序也要传当前 `parentId`。`beforeId` 必须是目标父级下已存在的其他节点，表示移动后紧接在目标节点之后的兄弟。
+- 要把 A 放到 B 后面，先从目标层排除 A，再取 B 的下一兄弟作为 `beforeId`；B 已在末尾则省略。移到根目录末尾用 `{"op":"move","id":"A","parentId":""}`。
+- 用返回的 `state.nodes` 核对顺序。若版本冲突，重新查询并计算锚点。
+
+## 模板拼接
+
+`preview` 和 `snapshot` 跳过纯空白模板和纯空白正文。每个非空模板独占一段，仅去掉模板首尾的 CR 和 LF，保留内部换行和缩进。段间插入两个 LF（`\n\n`），非空任务正文原样接入。拼接不会改写模板、正文或旧历史。
 
 ## 连续操作示例
 

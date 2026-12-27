@@ -1,0 +1,203 @@
+<script setup>
+import { onMounted, watch } from 'vue'
+import { Mark } from '@tiptap/core'
+import HardBreak from '@tiptap/extension-hard-break'
+import { Markdown } from '@tiptap/markdown'
+import StarterKit from '@tiptap/starter-kit'
+import { EditorContent, useEditor } from '@tiptap/vue-3'
+import { Marked, Tokenizer } from 'marked'
+import {
+  Bold, Code, Heading1, Heading2, Heading3, Italic, List, ListOrdered,
+  Quote, SquareCode, Strikethrough
+} from 'lucide-vue-next'
+
+const props = defineProps({ modelValue: { type: String, required: true } })
+const emit = defineEmits(['update:modelValue'])
+
+// File paths on their own lines are literal, including UNC prefixes and underscores.
+const pathLine = /^(?:[a-z]:[\\/]|\\\\|\/(?!\/)|\.{1,2}[\\/])[^\r\n]+/i
+const marked = new Marked({
+  breaks: true,
+  tokenizer: {
+    html() {},
+    tag() {},
+    url() {},
+    table() {},
+    link(src) {
+      if (!src.startsWith('![')) return false
+      const image = Tokenizer.prototype.link.call(this, src)
+      if (image) return { type: 'escape', raw: image.raw, text: image.raw }
+    },
+    reflink(src) { if (!src.startsWith('![')) return false }
+  },
+  extensions: [{
+    name: 'literalPath',
+    level: 'inline',
+    tokenizer(src, tokens) {
+      if (tokens.length && tokens.at(-1).type !== 'br') return
+      const raw = src.match(pathLine)?.[0]
+      if (raw) return { type: 'escape', raw, text: raw }
+    }
+  }]
+})
+
+// Apply only to the serialization copy, never to the live selection or IME text.
+const LiteralPath = Mark.create({
+  name: 'literalPath',
+  code: true,
+  renderMarkdown: (node, helpers) => helpers.renderChildren(node.content)
+})
+
+function serialize(instance) {
+  const doc = instance.getJSON()
+  function preservePaths(node) {
+    if (node.type === 'codeBlock') return
+    node.content?.forEach((child, i, siblings) => {
+      if (child.type !== 'text') return preservePaths(child)
+      if (!child.marks && pathLine.test(child.text) &&
+          (!i || siblings[i - 1].type === 'hardBreak') &&
+          (i === siblings.length - 1 || siblings[i + 1].type === 'hardBreak')) {
+        child.marks = [{ type: 'literalPath' }]
+      }
+    })
+  }
+  preservePaths(doc)
+  return instance.markdown.serialize(doc)
+}
+
+let current = props.modelValue
+const editor = useEditor({
+  extensions: [
+    StarterKit.configure({
+      hardBreak: false, trailingNode: false, underline: false,
+      link: { openOnClick: false, autolink: false, linkOnPaste: false }
+    }),
+    HardBreak.extend({ renderMarkdown: () => '\n' }),
+    LiteralPath,
+    Markdown.configure({ marked })
+  ],
+  editorProps: {
+    attributes: { 'aria-label': '任务正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' },
+    handleDOMEvents: {
+      click(_, event) {
+        if (event.target.closest('a')) event.preventDefault()
+      },
+      auxclick(_, event) {
+        if (event.target.closest('a')) event.preventDefault()
+      },
+      drop(_, event) {
+        // Leave propagation intact for Wails; never import files or dragged HTML.
+        event.preventDefault()
+        return true
+      },
+      paste(view, event) {
+        event.preventDefault()
+        const text = event.clipboardData?.getData('text/plain')
+        if (text) view.pasteText(text, event)
+        return true
+      }
+    }
+  },
+  onUpdate({ editor: instance }) {
+    const value = serialize(instance)
+    if (value === current) return
+    current = value
+    emit('update:modelValue', value)
+  }
+})
+
+function load(value) {
+  current = value
+  const instance = editor.value
+  if (!instance) return
+  const doc = instance.markdown.parse(value)
+  if (!doc.content.length) doc.content.push({ type: 'paragraph' })
+  instance.chain().setMeta('addToHistory', false).setContent(doc, { emitUpdate: false }).run()
+}
+
+onMounted(() => load(props.modelValue))
+watch(() => props.modelValue, value => {
+  // A v-model echo must not replace the document during Chinese composition.
+  if (value !== current) load(value)
+})
+
+function focus() {
+  editor.value?.commands.focus()
+}
+
+function insertPaths(paths) {
+  const instance = editor.value
+  if (!instance || !paths?.length) return
+  const { $from, $to } = instance.state.selection
+  const lines = [...paths]
+  if ($from.nodeBefore && $from.nodeBefore.type.name !== 'hardBreak' &&
+      !$from.nodeBefore.text?.endsWith('\n')) lines.unshift('')
+  if ($to.nodeAfter && $to.nodeAfter.type.name !== 'hardBreak' &&
+      !$to.nodeAfter.text?.startsWith('\n')) lines.push('')
+  if ($from.parent.type.spec.code) {
+    instance.view.dispatch(instance.state.tr.insertText(lines.join('\n')).scrollIntoView())
+    focus()
+    return
+  }
+  const nodes = []
+  lines.forEach((text, i) => {
+    if (i) nodes.push({ type: 'hardBreak' })
+    if (text) nodes.push({ type: 'text', text })
+  })
+  instance.chain().focus().insertContent(nodes).run()
+}
+
+defineExpose({ focus, insertPaths })
+
+const tools = [
+  ['一级标题', Heading1, 'heading', 'toggleHeading', { level: 1 }],
+  ['二级标题', Heading2, 'heading', 'toggleHeading', { level: 2 }],
+  ['三级标题', Heading3, 'heading', 'toggleHeading', { level: 3 }],
+  ['粗体', Bold, 'bold', 'toggleBold'],
+  ['斜体', Italic, 'italic', 'toggleItalic'],
+  ['删除线', Strikethrough, 'strike', 'toggleStrike'],
+  ['无序列表', List, 'bulletList', 'toggleBulletList'],
+  ['有序列表', ListOrdered, 'orderedList', 'toggleOrderedList'],
+  ['引用', Quote, 'blockquote', 'toggleBlockquote'],
+  ['行内代码', Code, 'code', 'toggleCode'],
+  ['代码块', SquareCode, 'codeBlock', 'toggleCodeBlock']
+]
+</script>
+
+<template>
+  <div class="rich-body">
+    <div v-if="editor" class="format" role="group" aria-label="正文格式">
+      <button v-for="[label, icon, name, command, attrs] in tools" :key="label"
+        type="button" :title="label" :aria-label="label" :aria-pressed="editor.isActive(name, attrs)"
+        @mousedown.prevent @click="editor.chain().focus()[command](attrs).run()">
+        <component :is="icon" :size="16" />
+      </button>
+    </div>
+    <EditorContent class="scroll" :editor="editor" />
+  </div>
+</template>
+
+<style scoped>
+.rich-body { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.format { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; background: var(--panel); border-radius: 7px; }
+.format button { display: grid; place-items: center; color: var(--muted); width: 28px; height: 27px; border-radius: 5px; }
+.format button:hover, .format button[aria-pressed=true] { color: var(--accent); background: var(--soft); }
+.scroll { flex: 1; min-height: 0; overflow: auto; }
+.scroll :deep(.tiptap) {
+  --wails-drop-target: drop;
+  min-height: 100%; padding: 12px 6px 24px 0; outline: none; user-select: text;
+  font-size: 15px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.scroll :deep(.wails-drop-target-active) { background: var(--soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
+.scroll :deep(p) { margin: 0; }
+.scroll :deep(:is(h1,h2,h3,h4,h5,h6)) { line-height: 1.5; margin: .65em 0 .25em; }
+.scroll :deep(h1) { font-size: 1.55em; }
+.scroll :deep(h2) { font-size: 1.32em; }
+.scroll :deep(h3) { font-size: 1.15em; }
+.scroll :deep(:is(ul,ol)) { padding-left: 1.65em; margin: .25em 0; }
+.scroll :deep(blockquote) { margin: .5em 0; border-left: 3px solid var(--accent); padding-left: 1em; color: var(--muted); }
+.scroll :deep(code), .scroll :deep(pre) { font: .93em/1.65 Consolas, monospace; background: var(--panel); border-radius: 5px; padding: 2px 4px; }
+.scroll :deep(pre) { padding: 12px; white-space: pre-wrap; margin: .5em 0; }
+.scroll :deep(pre code) { font: inherit; padding: 0; }
+.scroll :deep(a) { color: var(--accent); cursor: text; pointer-events: none; }
+</style>

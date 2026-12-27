@@ -6,12 +6,21 @@ import {
 } from 'lucide-vue-next'
 import TemplatePanel from './TemplatePanel.vue'
 import HistoryDialog from './HistoryDialog.vue'
+import RichBody from './RichBody.vue'
 
 defineEmits(['templates'])
 const { state, selected, patch, run, notify } = inject('workspace')
 const id = selected.value.id
 const root = ref(null)
 const body = ref(null)
+const rich = ref(null)
+const modeKey = 'prompttree.bodyMode'
+const source = ref(false)
+try {
+  source.value = localStorage.getItem(modeKey) === 'source'
+} catch {
+  // Storage may be disabled in the webview.
+}
 const titleModel = computed({ get: () => selected.value.title, set: title => patch({ title }) })
 const bodyModel = computed({ get: () => selected.value.body, set: body => patch({ body }) })
 const tagInput = ref(null)
@@ -71,10 +80,34 @@ function tagKey(event) {
   }
 }
 
-// Mutate the live textarea before patching so saving never resets its selection.
+function focusBody() {
+  const editor = source.value ? body.value : rich.value
+  editor?.focus()
+}
+
+function setSource(enabled) {
+  source.value = enabled
+  try {
+    localStorage.setItem(modeKey, enabled ? 'source' : 'visual')
+  } catch {
+    // Switching still works without persistence.
+  }
+  nextTick(focusBody)
+}
+
+function blockTreeDrop(event) {
+  if (!event.dataTransfer?.types.includes('application/x-prompttree-node')) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+}
+
 function insertPaths(paths) {
+  if (!current() || !paths?.length || historyOpen.value || preview.value !== null) return
+  if (!source.value) return rich.value?.insertPaths(paths)
+  // Mutate the live textarea before patching so saving never resets its selection.
   const field = body.value
-  if (!current() || !field || !paths?.length || historyOpen.value || preview.value !== null) return
+  if (!field) return
   const start = field.selectionStart
   const end = field.selectionEnd
   const before = start && field.value[start - 1] !== '\n' ? '\n' : ''
@@ -115,7 +148,9 @@ async function action(type) {
   busy.value = true
   try {
     const op = type === 'preview' ? 'preview' : 'snapshot'
-    const { text } = await run({ op, id })
+    const result = await run({ op, id })
+    // Preserve every newline, including the blank line between composed sections.
+    const text = result.text.replace(/\r\n?/g, '\n')
     if (type === 'preview') {
       if (current()) {
         preview.value = text
@@ -125,9 +160,10 @@ async function action(type) {
       notify('已保存版本')
     } else {
       try {
+        const clipboardText = /^Win/i.test(navigator.platform) ? text.replace(/\n/g, '\r\n') : text
         if (window.runtime?.ClipboardSetText) {
-          if (await window.runtime.ClipboardSetText(text) === false) throw new Error()
-        } else await navigator.clipboard.writeText(text)
+          if (await window.runtime.ClipboardSetText(clipboardText) === false) throw new Error()
+        } else await navigator.clipboard.writeText(clipboardText)
         previewDialog.value?.close()
         notify('已复制拼接内容并保存版本')
       } catch {
@@ -154,10 +190,10 @@ async function action(type) {
       </div>
     </header>
     <div class="work">
-      <section class="draft">
+      <section class="draft" @dragover.capture="blockTreeDrop" @drop.capture="blockTreeDrop">
         <div class="metadata">
           <input v-model="titleModel" class="title" placeholder="未命名任务" aria-label="任务标题"
-            @keydown.enter="!$event.isComposing && body.focus()" />
+            @keydown.enter="!$event.isComposing && focusBody()" />
           <div class="tags">
             <Tag :size="14" />
             <span v-for="tag in selected.tags" :key="tag" class="tag">
@@ -171,12 +207,17 @@ async function action(type) {
         </div>
         <div class="tools">
           <strong>正文</strong>
+          <div class="mode" role="group" aria-label="正文编辑模式">
+            <button :aria-pressed="!source" @click="setSource(false)">可视</button>
+            <button :aria-pressed="source" @click="setSource(true)">源码</button>
+          </div>
           <button title="在光标处插入本地文件路径" :disabled="picking" @click="pickFiles"><Paperclip />插入附件</button>
           <button class="panel-toggle" :aria-expanded="panelVisible" @click="togglePanel">
             <Layers />模板 {{ selected.templateIds.length }}
           </button>
         </div>
-        <textarea ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
+        <RichBody v-if="!source" v-model="bodyModel" ref="rich" />
+        <textarea v-else ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
           placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
         <footer>
           <span>{{ selected.body.length.toLocaleString() }} 字符</span>
@@ -249,7 +290,10 @@ input, textarea {
 .tag button:hover { color: var(--ink); }
 .tag svg { width: 12px; }
 .tools { padding: 15px 0 10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
-.tools strong { margin-right: auto; color: var(--ink); }
+.tools strong { color: var(--ink); }
+.mode { display: flex; padding: 2px; background: var(--soft); border-radius: 7px; margin-right: auto; }
+.mode button { height: 23px; border-radius: 5px; padding-inline: 9px; }
+.mode button[aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 3px #102b2320; }
 textarea {
   --wails-drop-target: drop; flex: 1; min-height: 150px; resize: none;
   font-size: 15px; line-height: 1.95; padding-bottom: 20px; user-select: text;

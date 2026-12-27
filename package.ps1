@@ -4,7 +4,10 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $bin = Join-Path $PSScriptRoot 'build\bin'
-    $package = Join-Path $bin 'PromptTree-v0.1.0-windows-amd64.zip'
+    $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wails.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $version = $config.info.productVersion
+    if ([string]::IsNullOrWhiteSpace($version)) { throw 'Missing info.productVersion in wails.json.' }
+    $package = Join-Path $bin "PromptTree-v${version}-windows-amd64.zip"
     $files = [ordered]@{
         'PromptTree.exe'             = Join-Path $bin 'PromptTree.exe'
         'prompttree-cli.exe'         = Join-Path $bin 'prompttree-cli.exe'

@@ -25,7 +25,6 @@ const overview = computed(() => {
     }
   }
   collect(id, [])
-  tasks.sort((a, b) => Date.parse(b.node.updatedAt) - Date.parse(a.node.updatedAt))
   return { topics: (groups.get(id) || []).filter(n => n.kind === 'topic'), tasks }
 })
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {

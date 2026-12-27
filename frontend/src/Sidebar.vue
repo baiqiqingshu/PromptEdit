@@ -85,6 +85,63 @@ const mode = ref('')
 const title = ref('')
 const destination = ref('')
 const busy = ref(false)
+const dragType = 'application/x-prompttree-node'
+const dragging = ref('')
+const hint = ref(null)
+function startDrag(event, node) {
+  popup.value = ''
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData(dragType, node.id)
+  dragging.value = node.id
+}
+function endDrag() {
+  dragging.value = ''
+  hint.value = null
+}
+function leaveTarget(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) hint.value = null
+}
+function dropPosition(event, node, source) {
+  if (!node) return { zone: 'root', parentId: '', beforeId: '' }
+  if (node.id === source.id || ancestors(node).some(p => p.id === source.id)) return
+  const { top, height } = event.currentTarget.getBoundingClientRect()
+  const y = (event.clientY - top) / height
+  const zone = y < 1 / 3 ? 'before' : y > 2 / 3 ? 'after' : 'inside'
+  const parentId = zone === 'inside' ? node.id : node.parentId
+  if (source.kind === 'topic' && byId.value.get(parentId)?.kind === 'task') return
+  let beforeId = ''
+  if (zone === 'before') beforeId = node.id
+  if (zone === 'after') {
+    const siblings = children.value.get(parentId).filter(n => n.id !== source.id)
+    beforeId = siblings[siblings.indexOf(node) + 1]?.id || ''
+  }
+  return { zone, parentId, beforeId }
+}
+async function handleDrag(event, node) {
+  const source = byId.value.get(dragging.value)
+  if (!source || !event.dataTransfer.types.includes(dragType)) return
+  event.stopPropagation()
+  const position = dropPosition(event, node, source)
+  if (!position || busy.value) {
+    hint.value = null
+    event.dataTransfer.dropEffect = 'none'
+    return
+  }
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'move'
+  if (event.type === 'dragover') {
+    hint.value = { id: node?.id, zone: position.zone }
+    return
+  }
+  endDrag()
+  const { parentId, beforeId } = position
+  busy.value = true
+  try {
+    await run({ op: 'move', id: source.id, parentId, beforeId })
+    hiddenBranches.value.delete(parentId)
+  } catch { /* App 已提示 */ }
+  finally { busy.value = false }
+}
 const labels = { rename: '重命名', move: '移动到', remove: '确认删除' }
 const destinations = computed(() => nodes.value
   .filter(n => n.id !== targetId.value && (target.value?.kind === 'task' || n.kind === 'topic'))
@@ -147,10 +204,11 @@ async function submit() {
       const active = selected.value?.id === id
       await run({ op: 'delete', id })
       if (active) await select(parentId || nodes.value[0]?.id || '')
+    } else if (mode.value === 'move') {
+      await run({ op: 'move', id, parentId: destination.value, beforeId: '' })
+      await select(id)
     } else {
-      const changes = mode.value === 'rename' ? { title: title.value.trim() } : { parentId: destination.value }
-      await run({ op: 'update', id, ...changes })
-      if (mode.value === 'move') await select(id)
+      await run({ op: 'update', id, title: title.value.trim() })
     }
     dialog.value.close()
   } catch { /* App 已提示 */ }
@@ -176,14 +234,18 @@ async function submit() {
       </div>
     </div>
     <button v-if="tag" class="chip" title="清除标签筛选" @click="tag = ''"><span class="truncate"># {{ tag }}</span><X :size="13" /></button>
-    <div class="section">
-      <strong>工作空间</strong>
+    <div class="section" :class="{ inside: hint?.zone === 'root' }"
+      @dragover="handleDrag($event)" @drop="handleDrag($event)" @dragleave="leaveTarget">
+      <strong>{{ dragging ? '拖到此处移至根级' : '工作空间' }}</strong>
       <button title="新建专题" @click="create('topic')"><FolderPlus :size="17" /></button>
       <button class="add" title="新建任务" @click="create('task')"><Plus :size="17" /></button>
     </div>
     <nav ref="tree" aria-label="专题和任务" @scroll="popup = ''">
       <div v-for="{ node, depth, branch, open } in rows" :key="node.id"
-        class="row" :class="{ current: node.id === selected?.id }"
+        class="row" :draggable="!busy"
+        :class="[{ current: node.id === selected?.id, dragging: dragging === node.id }, hint?.id === node.id && hint.zone]"
+        @dragstart="startDrag($event, node)" @dragend="endDrag" @dragleave="leaveTarget"
+        @dragover="handleDrag($event, node)" @drop="handleDrag($event, node)"
         :style="{ paddingLeft: `${5 + Math.min(depth, 7) * 14}px` }"
         @contextmenu.prevent="menu($event, node)">
         <button v-if="branch" class="arrow" :aria-expanded="open" :title="open ? '收起' : '展开'" @click="toggle(node.id)">
@@ -265,6 +327,10 @@ strong { flex: 1; font-size: 12px; letter-spacing: .6px; }
 .add:not(:disabled):hover, .confirm:not(:disabled):hover { background: var(--accent); filter: brightness(1.1); }
 nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px; scrollbar-width: thin; }
 .row { height: 35px; border-radius: 7px; margin: 2px 0; padding-right: 6px; }
+.row.dragging { opacity: .45; }
+.row.before { box-shadow: 0 -2px var(--accent); }
+.row.after { box-shadow: 0 2px var(--accent); }
+.row.inside, .section.inside { background: var(--soft); outline: 2px solid var(--accent); border-radius: 7px; }
 .current { font-weight: 600; }
 .arrow { width: 19px; height: 24px; flex-shrink: 0; color: var(--muted); }
 .open { transform: rotate(90deg); }
