@@ -1,0 +1,17 @@
+{
+  "fixed": {
+    "file_version": "{{.Info.ProductVersion}}",
+    "product_version": "{{.Info.ProductVersion}}"
+  },
+  "info": {
+    "0804": {
+      "CompanyName": "{{.Info.CompanyName}}",
+      "FileDescription": "{{.Info.Comments}}",
+      "FileVersion": "{{.Info.ProductVersion}}",
+      "InternalName": "PromptTree",
+      "OriginalFilename": "PromptTree.exe",
+      "ProductName": "{{.Info.ProductName}}",
+      "ProductVersion": "{{.Info.ProductVersion}}"
+    }
+  }
+}
