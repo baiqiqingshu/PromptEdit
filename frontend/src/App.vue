@@ -5,14 +5,44 @@ import Sidebar from './Sidebar.vue'
 import Editor from './Editor.vue'
 import Topic from './Topic.vue'
 import TemplateManager from './TemplateManager.vue'
+import StorageSettings from './StorageSettings.vue'
+import ImagePreview from './ImagePreview.vue'
 import { useWorkspace } from './workspace.js'
 import './style.css'
 
-const { workspace, ready, closing, message, error, conflict, resolve, refresh } = useWorkspace()
-const { selected, run, select } = workspace
+const page = ref('')
+const opening = ref(false)
+const templateManager = ref(null)
+const { workspace, ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty } =
+  useWorkspace(confirmClose)
+const { selected, run, select, flush } = workspace
 provide('workspace', workspace)
-const templates = ref(false)
 const creating = ref(false)
+
+async function openPage(name) {
+  if (opening.value || closing.value) return
+  opening.value = true
+  try {
+    await flush()
+    if (!closing.value) page.value = name
+  } catch {
+    // Keep the editor mounted until the draft is saved.
+  } finally {
+    opening.value = false
+  }
+}
+
+function closePage() {
+  if (page.value === 'templates') setTemplateDirty(false)
+  page.value = ''
+}
+
+async function confirmClose() {
+  if (page.value !== 'templates') return true
+  if (await templateManager.value?.requestClose() !== true) return false
+  closePage()
+  return true
+}
 
 async function create(kind) {
   creating.value = true
@@ -28,9 +58,14 @@ async function create(kind) {
 </script>
 
 <template>
-  <div class="workspace" :inert="closing || !!conflict">
-    <div class="sidebar-slot"><Sidebar @templates="templates = true" /></div>
-    <Editor v-if="selected?.kind === 'task'" :key="selected.id" class="pane" @templates="templates = true" />
+  <div class="workspace" :inert="opening || closing || !!conflict">
+    <div v-show="!page" class="sidebar-slot">
+      <Sidebar @templates="openPage('templates')" @storage="openPage('storage')" />
+    </div>
+    <TemplateManager v-if="page === 'templates'" ref="templateManager" class="pane"
+      @dirty="setTemplateDirty" @close="closePage" />
+    <StorageSettings v-else-if="page === 'storage'" class="pane" @close="closePage" />
+    <Editor v-else-if="selected?.kind === 'task'" :key="selected.id" class="pane" @templates="openPage('templates')" />
     <Topic v-else-if="selected" :key="selected.id" class="pane" />
     <main v-else class="pane empty">
       <Sprout :size="42" :stroke-width="1.5" />
@@ -44,7 +79,6 @@ async function create(kind) {
       </template>
       <p v-else>{{ error ? '工作区暂时无法打开' : '正在打开工作区…' }}</p>
     </main>
-    <TemplateManager v-if="templates" @close="templates = false" />
   </div>
   <div v-if="conflict" role="alertdialog" aria-modal="true" aria-label="草稿冲突" class="veil">
     <section>
@@ -65,6 +99,7 @@ async function create(kind) {
   <div v-else-if="message || closing" class="notice" role="status">
     <CheckCircle2 />{{ closing ? '正在保存并退出…' : message }}
   </div>
+  <ImagePreview />
 </template>
 
 <style scoped>

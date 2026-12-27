@@ -11,7 +11,7 @@ description: 通过 PromptTree 本地 CLI 查询、编辑、移动和排序专�
 
 - 发布包：本说明在 `skills/prompttree/SKILL.md`，程序在发布包根目录 `prompttree-cli.exe`。
 - 开发目录：本说明在 `.agents/skills/prompttree/SKILL.md`，程序在项目根目录下 `build/bin/prompttree-cli.exe`。
-- 默认数据文件为 `os.UserConfigDir()/PromptTree/workspace.json`（Windows 通常为 `%APPDATA%\PromptTree\workspace.json`）。`PROMPTTREE_HOME` 指定替代目录，不是文件名，例如 `$env:PROMPTTREE_HOME = 'D:\我的工作区'`。要与桌面端共享数据，确保两者使用相同环境。`-file` 指向请求文件，不是数据文件。
+- 数据目录优先级：`PROMPTTREE_HOME` 环境变量、exe 同级便携标记 `prompttree.portable` 指向的 `data`、用户存储设置中的自定义目录、默认 `%APPDATA%\PromptTree`。实际数据文件为该目录下的 `workspace.json`。使用与桌面端同目录的 CLI 和相同环境，不要自行更改标记或配置。切换工作区后重新 `list` 确认目标，不复用旧 ID 或版本号。`-file` 指向请求文件，不是数据文件。
 
 ## PowerShell 中文输入
 

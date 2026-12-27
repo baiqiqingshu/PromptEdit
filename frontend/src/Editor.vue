@@ -7,6 +7,8 @@ import {
 import TemplatePanel from './TemplatePanel.vue'
 import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
+import ImageLinks from './ImageLinks.vue'
+import { pasteImages } from './imagePaste.js'
 
 defineEmits(['templates'])
 const { state, selected, patch, run, notify } = inject('workspace')
@@ -117,6 +119,31 @@ function insertPaths(paths) {
   patch({ body: field.value })
 }
 
+function selectionPosition(field) {
+  if (field) return [field.selectionStart, field.selectionEnd]
+  const selection = document.getSelection()
+  if (!selection?.rangeCount) return []
+  return [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset]
+}
+
+function pasteBody(event) {
+  const field = body.value
+  const editor = rich.value
+  const value = bodyModel.value
+  const focused = document.activeElement
+  const position = selectionPosition(field)
+
+  return pasteImages(event, paths => {
+    // Never restore a stale selection or take focus back after an asynchronous save.
+    if (!current() || historyOpen.value || preview.value !== null ||
+        field !== body.value || editor !== rich.value || value !== bodyModel.value ||
+        focused !== document.activeElement) return false
+    const now = selectionPosition(field)
+    if (!position.length || position.some((part, i) => part !== now[i])) return false
+    insertPaths(paths)
+  }, notify)
+}
+
 async function pickFiles() {
   if (picking.value) return
   picking.value = true
@@ -216,9 +243,11 @@ async function action(type) {
             <Layers />模板 {{ selected.templateIds.length }}
           </button>
         </div>
-        <RichBody v-if="!source" v-model="bodyModel" ref="rich" />
+        <RichBody v-if="!source" v-model="bodyModel" ref="rich" @paste.capture="pasteBody" />
         <textarea v-else ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
+          @paste.capture="pasteBody"
           placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
+        <ImageLinks v-if="source" :text="bodyModel" />
         <footer>
           <span>{{ selected.body.length.toLocaleString() }} 字符</span>
           <span v-if="updated" class="time">更新于 {{ updated }}</span>

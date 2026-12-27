@@ -10,6 +10,7 @@ import {
   Bold, Code, Heading1, Heading2, Heading3, Italic, List, ListOrdered,
   Quote, SquareCode, Strikethrough
 } from 'lucide-vue-next'
+import { ImagePathDecoration } from './imagePathDecoration.js'
 
 const props = defineProps({ modelValue: { type: String, required: true } })
 const emit = defineEmits(['update:modelValue'])
@@ -74,6 +75,7 @@ const editor = useEditor({
     }),
     HardBreak.extend({ renderMarkdown: () => '\n' }),
     LiteralPath,
+    ImagePathDecoration,
     Markdown.configure({ marked })
   ],
   editorProps: {
@@ -144,7 +146,11 @@ function insertPaths(paths) {
     if (i) nodes.push({ type: 'hardBreak' })
     if (text) nodes.push({ type: 'text', text })
   })
-  instance.chain().focus().insertContent(nodes).run()
+  // Tiptap inserts a single text node with insertText, which otherwise inherits formatting.
+  instance.chain().focus().command(({ tr }) => {
+    tr.setStoredMarks([])
+    return true
+  }).insertContent(nodes).run()
 }
 
 defineExpose({ focus, insertPaths })
@@ -190,6 +196,11 @@ const tools = [
 }
 .scroll :deep(.wails-drop-target-active) { background: var(--soft); outline: 1px dashed var(--accent); outline-offset: -1px; }
 .scroll :deep(p) { margin: 0; }
+.scroll :deep(.image-path) {
+  cursor: pointer; color: var(--accent); text-decoration: underline dotted;
+  text-underline-offset: 3px; overflow-wrap: anywhere;
+}
+.scroll :deep(.image-path:hover) { background: var(--soft); text-decoration-style: solid; }
 .scroll :deep(:is(h1,h2,h3,h4,h5,h6)) { line-height: 1.5; margin: .65em 0 .25em; }
 .scroll :deep(h1) { font-size: 1.55em; }
 .scroll :deep(h2) { font-size: 1.32em; }

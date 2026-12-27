@@ -6,3 +6,14 @@
 /*.syso
 /*.exe
 *.log
+
+# Local workspaces and storage preferences
+/data/
+/images/
+prompttree.portable
+workspace.json
+workspace.lock
+.workspace-*.tmp
+storage.json
+storage.lock
+.storage-*.tmp

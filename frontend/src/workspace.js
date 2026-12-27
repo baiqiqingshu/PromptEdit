@@ -4,7 +4,7 @@ const emptyState = () => ({ revision: 0, nodes: [], templates: [], history: [] }
 const find = (data, id) => data.nodes.find(node => node.id === id)
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
-export function useWorkspace() {
+export function useWorkspace(confirmClose) {
   const state = ref(emptyState())
   const current = ref('')
   const selected = computed(() => find(state.value, current.value) ?? null)
@@ -19,6 +19,9 @@ export function useWorkspace() {
   let dirtyQueue = Promise.resolve()
   let dirty = false
   let polling = false
+  let confirming = false
+  let switching = false
+  let awaitingReload = false
   let debounce, toast, poll, unsubscribe
   const app = () => window.go.main.App
 
@@ -37,10 +40,21 @@ export function useWorkspace() {
     })
   }
 
+  function setTemplateDirty(value) {
+    if (awaitingReload) return
+    dirtyQueue = dirtyQueue.then(() => app().SetTemplateDirty(value)).catch(reason => {
+      notify(`无法同步模板保存状态：${reason}`)
+    })
+  }
+
   function enqueue(action) {
-    const result = queue.then(action)
+    // Check at execution time: a refresh may already be queued behind ChangeStorage.
+    const result = queue.then(() => {
+      if (awaitingReload) throw new Error('数据存储已切换，正在等待重载')
+      return action()
+    })
     queue = result.catch(reason => {
-      error.value = reason?.message || String(reason)
+      if (!awaitingReload) error.value = reason?.message || String(reason)
     })
     return result
   }
@@ -80,7 +94,7 @@ export function useWorkspace() {
   }
 
   function patch(fields) {
-    if (!selected.value || closing.value) return
+    if (!selected.value || closing.value || switching || awaitingReload) return
     const id = current.value
     // Replace rather than mutate: an in-flight save holds the previous draft.
     draft = { id, fields: { ...draft?.fields, ...JSON.parse(JSON.stringify(fields)) } }
@@ -126,6 +140,22 @@ export function useWorkspace() {
   }
 
   const flush = () => enqueue(drain)
+
+  function changeStorage(mode, dir, copyCurrent) {
+    return enqueue(async () => {
+      switching = true
+      try {
+        await drain()
+        await dirtyQueue
+        const location = await app().ChangeStorage(mode, dir, copyCurrent)
+        awaitingReload = true
+        clearInterval(poll)
+        return location
+      } finally {
+        switching = false
+      }
+    })
+  }
 
   function select(id) {
     return enqueue(async () => {
@@ -176,15 +206,19 @@ export function useWorkspace() {
   }
 
   async function close() {
-    if (closing.value) return
-    closing.value = true
+    if (confirming || closing.value || awaitingReload) return
+    confirming = true
     try {
+      if (confirmClose && await confirmClose() !== true) return
+      closing.value = true
       await flush()
       await dirtyQueue
       await app().Quit()
     } catch (reason) {
       closing.value = false
       error.value = reason?.message || String(reason)
+    } finally {
+      confirming = false
     }
   }
 
@@ -206,7 +240,7 @@ export function useWorkspace() {
   })
 
   return {
-    workspace: { state, selected, select, run, patch, flush, notify },
-    ready, closing, message, error, conflict, resolve, refresh,
+    workspace: { state, selected, select, run, patch, flush, notify, changeStorage },
+    ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty,
   }
 }

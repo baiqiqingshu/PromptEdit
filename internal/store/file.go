@@ -8,59 +8,38 @@ import (
 	"path/filepath"
 )
 
-// Run serializes the complete read-modify-replace transaction across processes.
+// Run resolves the CLI's workspace for each request.
 func Run(requestJSON string) (string, error) {
+	location, err := ResolveLocation()
+	if err != nil {
+		return "", err
+	}
+	return RunAt(location.Dir, requestJSON)
+}
+
+// RunAt serializes a transaction at the caller's pinned location.
+func RunAt(dir, requestJSON string) (string, error) {
 	var q request
 	if err := json.Unmarshal([]byte(requestJSON), &q); err != nil {
 		return "", fmt.Errorf("请求格式错误：%w", err)
 	}
-	dir := os.Getenv("PROMPTTREE_HOME")
-	if dir == "" {
-		base, err := os.UserConfigDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(base, "PromptTree")
-	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	// The lock file stays in place even when workspace.json is replaced.
-	lock, err := os.OpenFile(filepath.Join(dir, "workspace.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	release, err := lockWorkspace(dir)
 	if err != nil {
 		return "", err
 	}
-	defer lock.Close()
-	if err := lockFile(lock); err != nil {
-		return "", fmt.Errorf("锁定工作区失败：%w", err)
-	}
-	defer unlockFile(lock)
+	defer release()
 
 	path := filepath.Join(dir, "workspace.json")
-	data, err := os.ReadFile(path)
-	fresh := errors.Is(err, os.ErrNotExist)
 	var s State
-	switch {
-	case fresh:
+	_, err = readWorkspace(path, &s)
+	fresh := errors.Is(err, os.ErrNotExist)
+	if fresh {
 		s = example()
-	case err != nil:
+	} else if err != nil {
 		return "", err
-	default:
-		if err := json.Unmarshal(data, &s); err != nil {
-			return "", fmt.Errorf("工作区格式错误：%w", err)
-		}
-		if s.Nodes == nil || s.Templates == nil || s.History == nil {
-			return "", errors.New("工作区数据不完整，未覆盖原文件")
-		}
-		for i := range s.Nodes {
-			n := &s.Nodes[i]
-			if n.Tags == nil {
-				n.Tags = []string{}
-			}
-			if n.TemplateIDs == nil {
-				n.TemplateIDs = []string{}
-			}
-		}
 	}
 	write := q.Op != "list" && q.Op != "preview"
 	if write && q.Revision != nil && *q.Revision != s.Revision {
@@ -74,7 +53,7 @@ func Run(requestJSON string) (string, error) {
 		s.Revision++
 	}
 	if fresh || write {
-		if err := save(path, &s); err != nil {
+		if err := saveJSON(path, &s); err != nil {
 			return "", fmt.Errorf("保存工作区失败：%w", err)
 		}
 	}
@@ -82,13 +61,53 @@ func Run(requestJSON string) (string, error) {
 	return string(result), err
 }
 
-func save(path string, s *State) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".workspace-*.tmp")
+func lockWorkspace(dir string) (func(), error) {
+	// The lock file stays in place even when workspace.json is replaced.
+	lock, err := os.OpenFile(filepath.Join(dir, "workspace.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(lock); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("锁定工作区失败：%w", err)
+	}
+	return func() {
+		unlockFile(lock)
+		lock.Close()
+	}, nil
+}
+
+// Return the original bytes as well, so a copy preserves unknown fields.
+func readWorkspace(path string, s *State) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, s); err != nil {
+		return nil, fmt.Errorf("工作区格式错误：%w", err)
+	}
+	if s.Nodes == nil || s.Templates == nil || s.History == nil {
+		return nil, errors.New("工作区数据不完整，未覆盖原文件")
+	}
+	for i := range s.Nodes {
+		n := &s.Nodes[i]
+		if n.Tags == nil {
+			n.Tags = []string{}
+		}
+		if n.TemplateIDs == nil {
+			n.TemplateIDs = []string{}
+		}
+	}
+	return data, nil
+}
+
+func saveJSON(path string, value any) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(s)
+	err = json.NewEncoder(f).Encode(value)
 	if err == nil {
 		err = f.Sync()
 	}

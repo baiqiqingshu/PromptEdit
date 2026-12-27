@@ -2,6 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -9,16 +14,101 @@ import (
 )
 
 type App struct {
-	ctx   context.Context
-	dirty atomic.Bool
+	ctx           context.Context
+	dirty         atomic.Bool
+	templateDirty atomic.Bool
+
+	storageMu   sync.Mutex
+	location    store.Location
+	locationErr error
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.storageMu.Lock()
+	defer a.storageMu.Unlock()
+	a.location, a.locationErr = store.ResolveLocation()
 }
 
 func (a *App) Run(request string) (string, error) {
-	return store.Run(request)
+	a.storageMu.Lock()
+	defer a.storageMu.Unlock()
+	if a.locationErr != nil && a.location.Mode == "custom" {
+		// Retry a reconnected drive without following an external storage switch.
+		resolved, err := store.ResolveLocation()
+		if resolved.Mode == "custom" && resolved.Dir == a.location.Dir {
+			a.locationErr = err
+		}
+	}
+	if a.locationErr != nil {
+		return "", a.locationErr
+	}
+	// An unplugged drive must not be replaced by a fresh example workspace.
+	if a.location.Mode == "custom" {
+		if _, err := os.Stat(filepath.Join(a.location.Dir, "workspace.json")); err != nil {
+			return "", err
+		}
+	}
+	return store.RunAt(a.location.Dir, request)
+}
+
+func (a *App) StorageInfo() (store.Location, error) {
+	a.storageMu.Lock()
+	defer a.storageMu.Unlock()
+	if a.location.Mode == "custom" {
+		return a.location, nil
+	}
+	return a.location, a.locationErr
+}
+
+func (a *App) ChangeStorage(mode, dir string, copyCurrent bool) (store.Location, error) {
+	a.storageMu.Lock()
+	defer a.storageMu.Unlock()
+	if a.locationErr != nil && (a.location.Mode != "custom" || copyCurrent) {
+		return store.Location{}, a.locationErr
+	}
+	next, err := store.ChangeLocation(a.location, mode, dir, copyCurrent)
+	if err != nil {
+		return store.Location{}, err
+	}
+	a.location = next
+	a.locationErr = nil
+	return next, nil
+}
+
+func (a *App) PickDirectory() (string, error) {
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择存储目录",
+	})
+}
+
+func (a *App) OpenStorage() error {
+	a.storageMu.Lock()
+	defer a.storageMu.Unlock()
+	if a.locationErr != nil {
+		return a.locationErr
+	}
+	dir := a.location.Dir
+	if !filepath.IsAbs(dir) {
+		return errors.New("存储目录必须是绝对路径")
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("存储路径不是目录")
+	}
+	root := os.Getenv("SystemRoot")
+	if !filepath.IsAbs(root) {
+		return errors.New("无法定位 Windows 资源管理器")
+	}
+	cmd := exec.Command(filepath.Join(root, "explorer.exe"), filepath.Clean(dir))
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }
 
 func (a *App) PickFiles() ([]string, error) {
@@ -35,8 +125,12 @@ func (a *App) SetDirty(dirty bool) {
 	a.dirty.Store(dirty)
 }
 
+func (a *App) SetTemplateDirty(dirty bool) {
+	a.templateDirty.Store(dirty)
+}
+
 func (a *App) beforeClose(ctx context.Context) bool {
-	if !a.dirty.Load() {
+	if !a.dirty.Load() && !a.templateDirty.Load() {
 		return false
 	}
 	runtime.EventsEmit(ctx, "flush-before-close")
@@ -46,5 +140,6 @@ func (a *App) beforeClose(ctx context.Context) bool {
 // Quit is the frontend's acknowledgement that the final save succeeded.
 func (a *App) Quit() {
 	a.SetDirty(false)
+	a.SetTemplateDirty(false)
 	runtime.Quit(a.ctx)
 }

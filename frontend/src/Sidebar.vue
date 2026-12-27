@@ -1,12 +1,12 @@
 <script setup>
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  Check, ChevronRight, Ellipsis, FilePlus2, FileText, Folder, FolderInput,
+  Check, ChevronRight, Database, Ellipsis, FilePlus2, FileText, Folder, FolderInput,
   FolderOpen, FolderPlus, GitFork, LayoutTemplate, Pencil, Plus, Search,
   Tags, Trash2, X
 } from 'lucide-vue-next'
 
-defineEmits(['templates'])
+defineEmits(['templates', 'storage'])
 const { state, selected, select, run } = inject('workspace')
 const nodes = computed(() => state.value.nodes)
 const byId = computed(() => new Map(nodes.value.map(n => [n.id, n])))
@@ -266,7 +266,10 @@ async function submit() {
         <template v-else>工作空间为空<button @click="create('topic')"><FolderPlus :size="15" />新建专题</button></template>
       </div>
     </nav>
-    <footer><button @click="$emit('templates')"><LayoutTemplate :size="17" />模板管理</button></footer>
+    <footer>
+      <button @click="$emit('templates')"><LayoutTemplate :size="17" />模板管理</button>
+      <button @click="$emit('storage')"><Database :size="17" />数据存储</button>
+    </footer>
     <Teleport to="body">
       <div v-if="popup === 'node' && target" class="popover node-menu" data-side-popup :style="position">
         <button @click="create('task', target.id)"><FilePlus2 />新建子任务</button>
