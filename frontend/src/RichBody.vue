@@ -3,6 +3,9 @@ import { onMounted, watch } from 'vue'
 import { Mark } from '@tiptap/core'
 import HardBreak from '@tiptap/extension-hard-break'
 import { Markdown } from '@tiptap/markdown'
+import { closeHistory } from '@tiptap/pm/history'
+import { Fragment, Slice } from '@tiptap/pm/model'
+import { AllSelection, Selection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { Marked, Tokenizer } from 'marked'
@@ -66,7 +69,39 @@ function serialize(instance) {
   return instance.markdown.serialize(doc)
 }
 
+function pasteText(view, text) {
+  const { doc, schema, selection, storedMarks, tr } = view.state
+  const { $from, $to } = selection
+  const inCode = $from.parent.type.spec.code && $from.sameParent($to)
+  const wholeBody = !inCode && !selection.empty &&
+    selection.from <= Selection.atStart(doc).from && selection.to >= Selection.atEnd(doc).to
+  const blank = doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph &&
+    !doc.firstChild.content.size && !storedMarks?.length
+
+  // Replace block wrappers too when the entire body was selected.
+  if (wholeBody) tr.setSelection(new AllSelection(doc))
+  const nodes = []
+  if (inCode) {
+    nodes.push(schema.text(text.replace(/\r\n?/g, '\n')))
+  } else {
+    const marks = wholeBody ? [] : storedMarks ?? $from.marks()
+    text.split(/\r\n?|\n/).forEach((line, i) => {
+      if (i) nodes.push(schema.nodes.hardBreak.create())
+      if (line) nodes.push(schema.text(line, marks))
+    })
+  }
+  tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0))
+  if (blank || wholeBody) tr.setMeta('rawBodyPaste', text).setMeta('preventUpdate', true)
+  view.dispatch(closeHistory(tr).scrollIntoView())
+}
+
 let current = props.modelValue
+function publish(value) {
+  if (value === current) return
+  current = value
+  emit('update:modelValue', value)
+}
+
 const editor = useEditor({
   extensions: [
     StarterKit.configure({
@@ -95,16 +130,18 @@ const editor = useEditor({
       paste(view, event) {
         event.preventDefault()
         const text = event.clipboardData?.getData('text/plain')
-        if (text) view.pasteText(text, event)
+        if (text) pasteText(view, text)
         return true
       }
     }
   },
+  onTransaction({ transaction }) {
+    // Even identical visible text can have different source escapes or line endings.
+    const raw = transaction.getMeta('rawBodyPaste')
+    if (raw !== undefined) publish(raw)
+  },
   onUpdate({ editor: instance }) {
-    const value = serialize(instance)
-    if (value === current) return
-    current = value
-    emit('update:modelValue', value)
+    publish(serialize(instance))
   }
 })
 
