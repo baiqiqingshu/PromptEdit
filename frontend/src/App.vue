@@ -24,6 +24,22 @@ watch(font, (family, previous) => {
     else localStorage.removeItem(fontKey)
   } catch { /* 存储不可用时仍在本次会话中生效 */ }
 }, { immediate: true })
+
+const fontSizeKey = 'prompttree.fontSize'
+const fontSize = ref(13)
+try {
+  const saved = Number(localStorage.getItem(fontSizeKey))
+  if (Number.isInteger(saved) && saved >= 10 && saved <= 36) fontSize.value = saved
+} catch { /* 使用默认字号 */ }
+watch(fontSize, (size, previous) => {
+  document.documentElement.style.setProperty('--body-size', `${size}px`)
+  if (previous === undefined) return
+  try {
+    if (size === 13) localStorage.removeItem(fontSizeKey)
+    else localStorage.setItem(fontSizeKey, String(size))
+  } catch { /* 存储不可用时仍在本次会话中生效 */ }
+}, { immediate: true })
+
 const opening = ref(false)
 const templateManager = ref(null)
 const { workspace, ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty } =
@@ -77,7 +93,8 @@ async function create(kind) {
     </div>
     <TemplateManager v-if="page === 'templates'" ref="templateManager" class="pane"
       @dirty="setTemplateDirty" @close="closePage" />
-    <StorageSettings v-else-if="page === 'storage'" v-model:font="font" class="pane" @close="closePage" />
+    <StorageSettings v-else-if="page === 'storage'" v-model:font="font" v-model:font-size="fontSize"
+      class="pane" @close="closePage" />
     <Editor v-else-if="selected?.kind === 'task'" :key="selected.id" class="pane" @templates="openPage('templates')" />
     <Topic v-else-if="selected" :key="selected.id" class="pane" />
     <main v-else class="pane empty">

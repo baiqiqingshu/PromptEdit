@@ -1,5 +1,7 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
+import TemplatePanel from './TemplatePanel.vue'
+import TopicParams from './TopicParams.vue'
 import { ChevronRight, Clock3, FileText, Folder, FolderOpen, FolderPlus, GitFork, ListTree, Pencil, Plus, Tags } from 'lucide-vue-next'
 
 const { state, selected, select, run, patch } = inject('workspace')
@@ -101,6 +103,10 @@ function rename(event) {
             </button>
           </div>
         </section>
+        <section v-if="selected" class="defaults">
+          <TemplatePanel />
+          <TopicParams />
+        </section>
         <section class="tasks">
           <h2><ListTree :size="18" />全部任务 <span class="count">{{ overview.tasks.length }}</span></h2>
           <div v-if="overview.tasks.length" class="table">
@@ -160,6 +166,7 @@ h2 { font-size: 14px; margin: 0; font-weight: 600; }
 .folder { max-width: 220px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; height: 27px; }
 .folder svg:first-child { color: #d57b36; fill: var(--warm); }
 .folder svg:last-child, .go { color: var(--muted); }
+.defaults { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px; margin-top: 10px; overflow: hidden; }
 .tasks { overflow: hidden; margin-top: 10px; }
 .tasks h2 { padding: 7px 12px; }
 .tasks h2 svg { color: var(--accent); }

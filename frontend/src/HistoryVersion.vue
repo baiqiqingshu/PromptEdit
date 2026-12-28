@@ -1,10 +1,10 @@
 <script setup>
 import { computed, inject, ref, watch } from 'vue'
-import { Copy, RotateCcw, Tag } from 'lucide-vue-next'
+import { Copy, RotateCcw, Tag, Trash2 } from 'lucide-vue-next'
 import { diffLines } from 'diff'
 
-const props = defineProps({ item: Object, child: Boolean })
-const emit = defineEmits(['copy', 'apply'])
+const props = defineProps({ item: Object, child: Boolean, deleting: Boolean })
+const emit = defineEmits(['copy', 'apply', 'filter', 'delete'])
 const { state, run, notify } = inject('workspace')
 const mode = ref('body')
 const tabs = { body: '正文原稿', text: '拼接快照', diff: '对比当前' }
@@ -61,19 +61,22 @@ const timestamp = computed(() => props.item.updatedAt || props.item.createdAt)
 
 <template>
   <article>
-    <div class="row">
-      <time :datetime="timestamp">{{ format(timestamp) }}</time>
-      <small v-if="timestamp !== item.createdAt">创建于 {{ format(item.createdAt) }}</small>
-      <span v-if="child">子任务</span><strong>{{ item.title || '未命名任务' }}</strong>
-    </div>
-    <div class="row">
-      <span v-for="tag in item.tags" :key="tag" class="tag">{{ tag }}</span>
-      <button v-if="!editing" @click="editTags"><Tag :size="13" />打标签</button>
+    <div class="row labels">
+      <button v-for="tag in item.tags" :key="tag" class="tag" :title="`筛选标签：${tag}`"
+        @click="emit('filter', tag)">{{ tag }}</button>
+      <button v-if="!editing" class="edit" @click="editTags">
+        <Tag :size="13" />{{ item.tags?.length ? '编辑标签' : '添加标签' }}
+      </button>
       <form v-else class="row" @submit.prevent="saveTags" @keydown.esc.stop="editing = false">
         <input v-model="draft" aria-label="版本标签" placeholder="多个标签用逗号分隔" :disabled="saving" />
         <button :disabled="saving">保存</button>
         <button type="button" :disabled="saving" @click="editing = false">取消</button>
       </form>
+    </div>
+    <div class="row">
+      <time :datetime="timestamp">{{ format(timestamp) }}</time>
+      <small v-if="timestamp !== item.createdAt">创建于 {{ format(item.createdAt) }}</small>
+      <span v-if="child">子任务</span><strong>{{ item.title || '未命名任务' }}</strong>
     </div>
     <div class="row">
       <button v-for="(name, key) in tabs" :key="key" :aria-pressed="mode === key" @click="mode = key">{{ name }}</button>
@@ -94,6 +97,9 @@ const timestamp = computed(() => props.item.updatedAt || props.item.createdAt)
       </template>
     </div>
     <div class="row actions">
+      <button class="delete" :disabled="deleting || editing || saving" @click="emit('delete')">
+        <Trash2 :size="14" />删除版本
+      </button>
       <button :disabled="!item.body?.trim()" @click="emit('copy')"><Copy :size="14" />复制原稿</button>
       <button :disabled="!item.body?.trim()" title="应用到当前任务正文" @click="emit('apply')"><RotateCcw :size="14" />应用原稿</button>
     </div>
@@ -116,6 +122,12 @@ article::after {
 }
 .row, button { display: flex; align-items: center; gap: 5px; }
 .row { flex-wrap: wrap; }
+.labels { color: var(--accent); font-weight: 600; margin-bottom: 4px; }
+.tag { max-width: 100%; overflow-wrap: anywhere; }
+.tag:hover { text-decoration: underline; }
+.edit { border: 1px dashed currentColor; }
+.delete { margin-right: auto; color: var(--muted); }
+.delete:hover:not(:disabled) { background: #fff0ef; color: #9e3735; }
 strong, pre, input { color: var(--ink); }
 .tag, button:hover:not(:disabled), button[aria-pressed=true] { background: var(--soft); color: var(--accent); }
 .tag, button, input { border-radius: 6px; padding: 3px 6px; }

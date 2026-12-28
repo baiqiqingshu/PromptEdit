@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, ref } from 'vue'
 import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, Layers, Settings2 } from 'lucide-vue-next'
 import { useTemplateTree } from './templateTree.js'
+import { effectiveParams, replaceParams, templateSource } from './topicTemplates.js'
 
 const emit = defineEmits(['manage', 'insert'])
 const { state, selected, patch } = inject('workspace')
@@ -9,7 +10,12 @@ const expanded = ref(null)
 const list = ref(null)
 const { rows, visible, collapsed, toggleFolder, path } = useTemplateTree(computed(() => state.value.templates))
 const templates = computed(() => rows.value.filter(item => item.kind !== 'folder'))
-const ids = computed(() => selected.value?.templateIds ?? [])
+const topic = computed(() => selected.value?.kind === 'topic')
+const source = computed(() => templateSource(state.value.nodes, selected.value))
+const local = computed(() => source.value === selected.value)
+const ids = computed(() => (topic.value ? selected.value : source.value)?.templateIds ?? [])
+const params = computed(() => effectiveParams(state.value.nodes, selected.value))
+const renderBody = item => replaceParams(item.body ?? '', params.value)
 const groups = computed(() => {
   const byId = new Map(templates.value.map(item => [item.id, item]))
   const active = ids.value.map(id => byId.get(id)).filter(Boolean)
@@ -21,10 +27,14 @@ const groups = computed(() => {
   ]
 })
 
+function choose(templateIds) {
+  patch(topic.value ? { templateIds } : { templateIds, templateOverride: true })
+}
+
 async function toggle(id, event) {
   const focused = document.activeElement === event.target
   const current = ids.value
-  patch({ templateIds: current.includes(id) ? current.filter(key => key !== id) : [...current, id] })
+  choose(current.includes(id) ? current.filter(key => key !== id) : [...current, id])
   // 跨分组后复选框会重新挂载，键盘操作时跟随原模板。
   await nextTick()
   if (focused && document.activeElement === document.body) {
@@ -40,7 +50,7 @@ async function move(id, offset, event) {
   const target = index + offset
   if (index < 0 || target < 0 || target >= next.length) return
   next.splice(target, 0, ...next.splice(index, 1))
-  patch({ templateIds: next })
+  choose(next)
   await nextTick()
   if (focused && button.isConnected && document.activeElement === document.body) {
     const targetButton = button.disabled ? button.parentElement.querySelector('button:enabled') : button
@@ -50,20 +60,30 @@ async function move(id, offset, event) {
 </script>
 
 <template>
-  <aside class="template-panel" aria-label="模板选择">
+  <aside :class="topic ? 'topic-panel' : 'template-panel'" aria-label="模板选择">
     <header>
       <Layers :size="18" />
-      <h2>提示词模板</h2>
+      <h2>{{ topic ? '专题模板' : '提示词模板' }}</h2>
       <span class="count" aria-label="模板总数">{{ templates.length }}</span>
-      <button class="manage" @click="$emit('manage')"><Settings2 :size="16" />管理</button>
+      <button v-if="!topic" class="manage" @click="$emit('manage')"><Settings2 :size="16" />管理</button>
     </header>
     <div ref="list" class="scroll">
+      <section class="source">
+        <p v-if="local">{{ topic ? '本专题模板 · 清空后继承上级' : '手动覆盖 · 不继承专题模板' }}</p>
+        <p v-else>{{ source ? `继承自专题：${source.title}` : '暂无可继承的专题模板' }}</p>
+        <p v-if="topic" class="note">下方仅编辑本专题选择，子任务默认使用最近一组模板。</p>
+        <div v-else class="controls">
+          <button v-if="local" @click="patch({ templateIds: [], templateOverride: false })">恢复继承</button>
+          <button v-else @click="choose(ids)">手动覆盖</button>
+          <button :disabled="local && !ids.length" @click="choose([])">清空模板</button>
+        </div>
+      </section>
       <section v-for="group in groups" :key="group.title">
         <h3>{{ group.title }} <span>{{ group.count }}</span></h3>
         <p v-if="group.active" class="hint">勾选后按顺序拼接到正文前，模板间空一行</p>
         <p v-if="!group.items.length" class="empty">
           {{ group.active ? '暂未选择模板' : templates.length ? '所有模板均已选用' : '暂无可用模板' }}
-          <button v-if="!group.active && !templates.length" @click="$emit('manage')">创建模板</button>
+          <button v-if="!topic && !group.active && !templates.length" @click="$emit('manage')">创建模板</button>
         </p>
         <div v-for="(item, i) in group.items" :key="item.id"
           :style="{ marginLeft: group.active ? 0 : Math.min(item.ancestors.length, 6) * 10 + 'px' }">
@@ -89,15 +109,15 @@ async function move(id, offset, event) {
                 <ArrowDown :size="16" />
               </button>
             </div>
-            <button class="insert" :aria-label="`插入正文 ${item.title}`" title="直接插入正文，不改变拼接选择"
-              @mousedown.prevent @click="emit('insert', item.body)">插入正文</button>
+            <button v-if="!topic" class="insert" :aria-label="`插入正文 ${item.title}`" title="直接插入正文，不改变拼接选择"
+              @mousedown.prevent @click="emit('insert', renderBody(item))">插入正文</button>
             <button :aria-expanded="expanded === item.id" :aria-label="`查看 ${item.title}`"
               :title="expanded === item.id ? '收起内容' : '查看内容'"
               @click="expanded = expanded === item.id ? null : item.id">
               <ChevronDown :size="16" />
             </button>
           </div>
-          <div v-if="expanded === item.id" class="body">{{ item.body || '暂无内容' }}</div>
+          <div v-if="expanded === item.id" class="body">{{ renderBody(item) || '暂无内容' }}</div>
         </article>
         </div>
       </section>
@@ -106,6 +126,12 @@ async function move(id, offset, event) {
 </template>
 
 <style scoped>
+.topic-panel { min-width: 0; display: flex; flex-direction: column; max-height: 330px; }
+.topic-panel header { flex-basis: 40px; }
+.source { overflow-wrap: anywhere; color: var(--accent); }
+.note, .controls { margin-top: 5px; color: var(--muted); font-size: 12px; }
+.controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.controls button { padding-inline: 8px; color: var(--accent); border: 1px solid var(--line); background: var(--paper); }
 .template-panel {
   flex: 1 0 auto; width: 282px; max-width: 100%; min-height: 0;
   display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line);

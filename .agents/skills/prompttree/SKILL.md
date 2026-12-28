@@ -46,14 +46,16 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 
 先 `list` 核对目标，重名时按父节点和 ID 区分。每次成功返回完整 `state`（`revision`、`nodes`、`templates`、`history`），部分操作另有顶层 `id` 或 `text`。ID 是字符串，时间为 RFC3339。写操作建议附上最近响应的 `state.revision` 作为请求顶层 `revision`；冲突时重新 `list`，核对变化再决定是否重试，不强行覆盖。
 
-以下示例中的 ID 和版本号要替换为实际值。`deleteMany` 必须传数字 `revision`，其他写请求示例省略了可选的 `revision`。
+以下示例中的 ID 和版本号要替换为实际值。`deleteMany` 和 `deleteHistory` 必须传数字 `revision`，其他写请求示例省略了可选的 `revision`。
 
 | 操作 | JSON 请求 | 说明 |
 | --- | --- | --- |
 | 查询 | `{"op":"list"}` | 从 `state` 读取节点、模板和历史，可在本地按标题、标签等筛选。 |
 | 新建专题 | `{"op":"create","kind":"topic","parentId":"","title":"研究"}` | 空父 ID 表示根；专题只能放在根或其他专题下。标题可省略，返回 `id`。 |
 | 新建任务 | `{"op":"create","kind":"task","parentId":"专题ID","title":"周报"}` | 根任务使用空父 ID。标题可省略，返回 `id`。 |
-| 编辑节点 | `{"op":"update","id":"节点ID","title":"新标题","body":"正文","tags":["周报"],"templateIds":["模板ID"]}` | 只传要修改的字段。专题正文是说明，不能关联模板。数组传完整新值，`[]` 清空。 |
+| 编辑节点 | `{"op":"update","id":"节点ID","title":"新标题","body":"正文","tags":["周报"],"templateIds":["模板ID"]}` | 只传要修改的字段。专题正文是说明，专题模板供下属任务继承。数组传完整新值，`[]` 清空。 |
+| 专题参数 | `{"op":"update","id":"专题ID","params":{"projectPath":"D:\\Site"}}` | 传完整键值对象，`{}` 清空。模板和正文用 `{{projectPath}}` 引用。 |
+| 任务模板继承 | `{"op":"update","id":"任务ID","templateIds":[],"templateOverride":false}` | 恢复继承。若明确不使用任何模板，将 `templateOverride` 设为 `true` 并传空数组。 |
 | 移动或排序 | `{"op":"move","id":"节点ID","parentId":"目标父ID","beforeId":"下一兄弟ID"}` | 必须显式传 `parentId`，根目录用 `""`。省略 `beforeId` 或传 `""` 追加到末尾。 |
 | 删除节点 | `{"op":"delete","id":"节点ID"}` | 只允许删除叶节点，同时删除该任务全部历史，先确认目标，不自动递归删除。 |
 | 批量删除节点 | `{"op":"deleteMany","ids":["专题ID","子专题ID","任务ID"],"revision":12}` | `ids` 必须是非空字符串数组，显式包含所有待删节点及其全部后代，重复 ID 按一次处理。先按下方流程确认。 |
@@ -64,6 +66,7 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 | 预览 | `{"op":"preview","id":"任务ID"}` | 读取 `text`，不记录历史。按 `templateIds` 顺序拼接模板，再接正文。 |
 | 保存版本 | `{"op":"snapshot","id":"任务ID"}` | 同一任务的相同原稿会刷新快照并置顶。仅在明确要求保存后清空正文时附加 `clear:true`。 |
 | 版本标签 | `{"op":"historyTags","id":"版本ID","tags":["可用"]}` | 传完整标签数组，清空用 `[]`。 |
+| 删除单条版本 | `{"op":"deleteHistory","id":"版本ID","revision":12}` | 先核对任务、版本 ID 和时间，向用户确认删除范围。不可撤销，不改变当前正文。冲突后重新查询，不自动重试。 |
 
 ## 删除前确认与批量删除
 
@@ -86,6 +89,8 @@ $r = Invoke-PromptTree @{ op='deleteMany'; ids=@('专题ID','子专题ID','任�
 - 用返回的 `state.nodes` 核对顺序。若版本冲突，重新查询并计算锚点。
 
 ## 模板拼接
+
+任务有本地模板或 `templateOverride` 为真时使用本地选择，否则沿父链跳过任务，使用最近一个 `templateIds` 非空的专题，不叠加。专题 `params` 按键就近覆盖，未定义的 `{{参数名}}` 原样保留。需要确认实际输出时使用 `preview`，不要仅根据任务的 `templateIds` 推断。
 
 `preview` 和 `snapshot` 清理首尾空白和不换行空格实体，跳过空白内容。先按顺序放模板，再放正文，段间插入两个 LF（`\n\n`）。预览不写历史。
 

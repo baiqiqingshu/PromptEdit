@@ -192,12 +192,15 @@ export function useWorkspace(confirmClose) {
       if (!conflict.value) return
       const { data, deleted } = conflict.value
       if (keepLocal && deleted) {
-        const { kind, title, body, tags, templateIds } = selected.value
+        const { kind, title, body, tags, templateIds, templateOverride, params } = selected.value
         const latest = await request({ op: 'list' })
         const result = await request({ op: 'create', kind, title, parentId: '', revision: latest.state.revision })
         current.value = result.id
-        const available = new Set(result.state.templates.map(item => item.id))
-        draft = { id: result.id, fields: { title, body, tags, templateIds: templateIds.filter(id => available.has(id)) } }
+        const available = new Set(result.state.templates.filter(item => item.kind !== 'folder').map(item => item.id))
+        const fields = { title, body, tags, templateIds: (templateIds ?? []).filter(id => available.has(id)) }
+        if (kind === 'topic') fields.params = params ?? {}
+        else fields.templateOverride = !!templateOverride
+        draft = { id: result.id, fields }
         publish(result.state)
       } else {
         if (!keepLocal) draft = null

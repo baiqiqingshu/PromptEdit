@@ -97,6 +97,9 @@ func readWorkspace(path string, s *State) ([]byte, error) {
 		if n.TemplateIDs == nil {
 			n.TemplateIDs = []string{}
 		}
+		if n.Kind == "topic" && n.Params == nil {
+			n.Params = map[string]string{}
+		}
 	}
 	for i := range s.History {
 		h := &s.History[i]

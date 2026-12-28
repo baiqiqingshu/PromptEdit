@@ -1,26 +1,13 @@
 <script setup>
 import { computed, inject, onMounted, ref } from 'vue'
-import { ArrowLeft, ArrowRightLeft, Database, Folder, FolderOpen, HardDrive, Info, Lock, Type, Usb } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRightLeft, Database, Folder, FolderOpen, HardDrive, Info, Lock, Usb } from 'lucide-vue-next'
+import FontPicker from './FontPicker.vue'
 
 const emit = defineEmits(['close'])
 const font = defineModel('font', { type: String, required: true })
-const families = ref(['微软雅黑', 'Microsoft YaHei UI', '宋体', '黑体', '楷体', '等线', 'PingFang SC',
-  'Noto Sans CJK SC', 'Segoe UI', 'Arial', 'Consolas'])
-const canListFonts = typeof window.queryLocalFonts === 'function'
-const listing = ref(false)
-const fontHint = ref('可选择或输入已安装的字体名称，未安装时使用默认字体。')
-async function listFonts() {
-  listing.value = true
-  try {
-    const local = await window.queryLocalFonts()
-    const names = [...new Set(local.map(item => item.family))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
-    if (names.length) families.value = names
-    fontHint.value = `已读取 ${names.length} 种系统字体，也可手动输入。`
-  } catch {
-    fontHint.value = '无法读取字体列表，请手动输入系统字体名称。'
-  } finally {
-    listing.value = false
-  }
+const fontSize = defineModel('fontSize', { type: Number, required: true })
+function updateSize({ target }) {
+  if (target.validity.valid) fontSize.value = target.valueAsNumber
 }
 const { changeStorage } = inject('workspace')
 const app = () => window.go.main.App
@@ -92,16 +79,15 @@ function apply() {
     </header>
     <div class="scroll">
       <section>
-        <div class="row font-row">
-          <h2><Type :size="17" /><label for="font">系统字体</label></h2>
-          <input id="font" v-model.trim="font" list="font-families" placeholder="默认字体" maxlength="128" />
-          <datalist id="font-families">
-            <option v-for="family in families" :key="family" :value="family" />
-          </datalist>
-          <button v-if="canListFonts" :disabled="listing" @click="listFonts">读取系统字体</button>
-          <button :disabled="!font" @click="font = ''">恢复默认</button>
+        <FontPicker v-model="font" />
+        <div class="row size-row">
+          <h2><label for="font-size">字体大小</label></h2>
+          <input id="font-size" type="number" required min="10" max="36" :value="fontSize"
+            @input="updateSize" @blur="$event.target.value = fontSize" @keydown.enter="$event.target.blur()" />
+          px
+          <button :disabled="fontSize === 13" @click="fontSize = 13">恢复默认</button>
         </div>
-        <p aria-live="polite">{{ fontHint }}</p>
+        <p>正文支持 10–36 px 的整数，默认 13 px。导航和工具栏会在紧凑范围内调整。</p>
       </section>
       <template v-if="info">
         <section>
@@ -172,8 +158,9 @@ function apply() {
 .settings { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); font-size: 13px; }
 .scroll { overflow: auto; flex: 1; padding: 10px max(12px, 50% - 460px); }
 header, h2, .row, label, button, footer, .note, .current { display: flex; align-items: center; gap: 7px; }
-.font-row { flex-wrap: wrap; }
-#font { flex: 1; min-width: 140px; height: 29px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; cursor: text; }
+.row.size-row { margin-top: 12px; flex-wrap: wrap; justify-content: flex-start; }
+#font-size { width: 76px; height: 29px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; cursor: text; }
+#font-size:invalid { border-color: #922e20; }
 svg { flex-shrink: 0; }
 .row { justify-content: space-between; }
 header { flex: 0 0 var(--bar-height); gap: 12px; border-bottom: 1px solid var(--line); background: var(--paper); padding: 0 14px; }

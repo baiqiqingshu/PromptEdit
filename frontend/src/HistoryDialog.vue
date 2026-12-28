@@ -1,13 +1,17 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
-import { Clock3, History, X } from 'lucide-vue-next'
+import { Clock3, History, Search, X } from 'lucide-vue-next'
 import HistoryVersion from './HistoryVersion.vue'
 
 const emit = defineEmits(['close', 'copy', 'apply'])
-const { state, selected } = inject('workspace')
+const { state, selected, flush, run, notify } = inject('workspace')
 const rootId = selected.value.id
 const descendants = ref(false)
-const records = computed(() => {
+const query = ref('')
+const keyword = computed(() => query.value.trim().toLowerCase())
+const timeline = ref(null)
+const deleting = ref(false)
+const scopedRecords = computed(() => {
   const ids = new Set([rootId])
   if (descendants.value) {
     const children = new Map()
@@ -22,21 +26,61 @@ const records = computed(() => {
   return state.value.history.filter(item => ids.has(item.nodeId))
     .sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt))
 })
+const records = computed(() => keyword.value
+  ? scopedRecords.value.filter(item => item.tags?.some(tag => tag.toLowerCase().includes(keyword.value)))
+  : scopedRecords.value)
+
+function filterTag(tag) {
+  query.value = tag
+  if (timeline.value) timeline.value.scrollTop = 0
+}
+
+async function deleteHistory(item) {
+  if (deleting.value) return
+  deleting.value = true
+  try {
+    await flush()
+    if (!timeline.value || selected.value?.id !== rootId) return
+    const current = records.value.find(record => record.id === item.id)
+    if (!current || JSON.stringify(current) !== JSON.stringify(item)) {
+      return notify('版本已变化，请核对后重新删除')
+    }
+    const time = new Date(item.updatedAt || item.createdAt).toLocaleString('zh-CN', { hour12: false })
+    const title = item.title || '未命名任务'
+    if (!window.confirm(`确定永久删除「${title}」在 ${time} 的历史版本？\n仅删除此版本，不影响当前草稿和其他版本。此操作无法撤销。`)) return
+    await run({ op: 'deleteHistory', id: item.id }, state.value.revision)
+    notify('已删除该历史版本')
+  } catch {
+    // Workspace reports flush and revision errors.
+  } finally {
+    deleting.value = false
+  }
+}
 </script>
 
 <template>
   <section class="history" aria-label="版本历史" @keydown.esc.stop="emit('close')">
     <header>
       <History :size="16" /><strong>版本历史 · {{ records.length }}</strong>
+      <div class="search">
+        <Search :size="14" />
+        <input v-model="query" aria-label="搜索版本标签" placeholder="搜索版本标签" />
+        <button v-if="query" aria-label="清空标签搜索" title="清空搜索" @click="filterTag('')"><X :size="14" /></button>
+      </div>
       <label><input v-model="descendants" type="checkbox" />包含子任务</label>
       <button aria-label="关闭历史" title="返回正文" @click="emit('close')"><X :size="16" /></button>
     </header>
-    <div v-if="!records.length" class="empty">
+    <div v-if="!records.length && keyword" class="empty">
+      <Search :size="24" /><strong>没有匹配标签的版本</strong>
+      <button @click="filterTag('')">清空搜索</button>
+    </div>
+    <div v-else-if="!records.length" class="empty">
       <Clock3 :size="28" /><strong>还没有版本</strong>
       复制内容或点击「存版本」即可保留快照
     </div>
-    <div v-else class="timeline" aria-label="历史时间线" tabindex="0">
+    <div v-else ref="timeline" class="timeline" aria-label="历史时间线" tabindex="0">
       <HistoryVersion v-for="item in records" :key="item.id" :item="item"
+        :deleting="deleting" @filter="filterTag" @delete="deleteHistory(item)"
         :child="item.nodeId !== rootId" @copy="emit('copy', item.body)" @apply="emit('apply', item)" />
     </div>
   </section>
@@ -48,6 +92,12 @@ const records = computed(() => {
 header, label, button { display: flex; align-items: center; gap: 6px; }
 header { flex: none; color: var(--muted); flex-wrap: wrap; min-height: fit-content; }
 strong { color: var(--ink); }
+.search {
+  display: flex; align-items: center; gap: 4px; flex: 1 1 140px; max-width: 260px;
+  border: 1px solid var(--line); border-radius: 6px; padding-left: 6px; min-height: 28px;
+}
+.search:focus-within { border-color: var(--accent); }
+.search input { flex: 1; min-width: 0; border: none; outline: none; color: var(--ink); background: transparent; }
 label { margin-left: auto; cursor: pointer; }
 button:hover { background: var(--soft); color: var(--accent); border-radius: 6px; }
 .empty { align-items: center; justify-content: center; gap: 10px; color: var(--muted); }

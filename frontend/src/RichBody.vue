@@ -271,7 +271,25 @@ function insertText(text) {
   return true
 }
 
-defineExpose({ focus, insertPaths, insertText })
+function skillCursor() {
+  const view = editor.value?.view
+  if (!view?.hasFocus() || view.composing) return
+  const { $cursor } = view.state.selection
+  if (!$cursor) return
+  const { pos: end, parent, parentOffset } = $cursor
+  return {
+    end,
+    container: view.dom.closest('.scroll') || view.dom,
+    before: parent.textBetween(0, parentOffset, '', '\n'),
+    after: parent.textBetween(parentOffset, Math.min(parentOffset + 1, parent.content.size), '', '\n'),
+    rect: () => view.coordsAtPos(end),
+    replace(start, text) {
+      view.dispatch(closeHistory(view.state.tr).insertText(text, start, end).scrollIntoView())
+    }
+  }
+}
+
+defineExpose({ focus, insertPaths, insertText, skillCursor })
 
 const tools = [
   ['一级标题', Heading1, 'heading', 'toggleHeading', { level: 1 }],

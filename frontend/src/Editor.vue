@@ -7,9 +7,12 @@ import {
 import TemplatePanel from './TemplatePanel.vue'
 import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
+import SkillMenu from './SkillMenu.vue'
+import { sourceSkillCursor } from './skillCursor.js'
 import ImageLinks from './ImageLinks.vue'
 import { pasteImages } from './imagePaste.js'
 import { cleanClipboard as clean } from './orderedPrompt.js'
+import { effectiveIds } from './topicTemplates.js'
 
 defineEmits(['templates'])
 const { state, selected, select, patch, run, flush, notify } = inject('workspace')
@@ -17,6 +20,7 @@ const id = selected.value.id
 const root = ref(null)
 const body = ref(null)
 const rich = ref(null)
+const skillMenu = ref(null)
 const modeKey = 'prompttree.bodyMode'
 const source = ref(false)
 try {
@@ -40,6 +44,7 @@ const preview = ref(null)
 const previewDialog = ref(null)
 const busy = ref(false)
 const parent = computed(() => state.value.nodes.find(node => node.id === selected.value?.parentId))
+const templateCount = computed(() => effectiveIds(state.value.nodes, selected.value).length)
 
 /*! Adapted from DawnUI · 02 Instant · Copy Done (copy-done).
  * Required Notice: Copyright 2026 清晨方白晓 (Fang Baixiao in the morning)
@@ -102,6 +107,12 @@ function tagKey(event) {
 function focusBody() {
   const editor = source.value ? body.value : rich.value
   editor?.focus()
+}
+
+function skillContext() {
+  if (!current() || historyOpen.value || clearing.value) return
+  if (!source.value) return rich.value?.skillCursor()
+  return sourceSkillCursor(body.value, body => patch({ body }))
 }
 
 function setSource(enabled) {
@@ -238,8 +249,8 @@ async function copyOriginal(body) {
   }
 }
 
-async function confirmChange(item = null) {
-  if (busy.value || !current() || (!item && !clean(bodyModel.value))) return
+async function confirmChange(item) {
+  if (busy.value || !current() || !item) return
   const before = bodyModel.value
   busy.value = true
   try {
@@ -260,25 +271,28 @@ function acceptChange() {
   if (!current() || before !== bodyModel.value || revision !== state.value.revision) {
     return notify('工作区已变化，请重新确认')
   }
-  if (!item) return action('clear', revision)
   patch({ body: item.body })
   setSource(source.value)
   notify('已应用正文原稿')
 }
 
-async function action(type, revision) {
-  if (busy.value || !current()) return
+async function action(type) {
+  if (busy.value || !current() || (type === 'clear' && !clean(bodyModel.value))) return
   if (type === 'copy') resetCopy()
   clearing.value = type === 'clear'
   busy.value = true
   try {
-    const op = type === 'preview' ? 'preview' : 'snapshot'
-    const result = await run(type === 'clear' ? { op, id, clear: true } : { op, id }, revision)
     if (type === 'clear') {
+      const before = bodyModel.value
+      await flush()
+      if (!current() || before !== bodyModel.value) return
+      await run({ op: 'snapshot', id, clear: true }, state.value.revision)
       clearing.value = false
       if (current()) setSource(source.value)
       return notify('已保存版本并清空正文')
     }
+    const op = type === 'preview' ? 'preview' : 'snapshot'
+    const result = await run({ op, id })
     if (type === 'save') return notify('已保存版本')
     const text = clean(result.text || '')
     if (type === 'preview') {
@@ -320,20 +334,19 @@ async function action(type, revision) {
         <ChevronRight :size="14" />
         <strong aria-current="page"><FileText :size="16" /><span>{{ titleModel || '未命名任务' }}</span></strong>
       </nav>
-      <div class="actions">
-        <button class="clear" :disabled="busy || !clean(bodyModel)" @click="confirmChange()">保存并清空</button>
-        <button title="快速存版本 (Ctrl+S)" :disabled="busy" @click="action('save')"><BookmarkPlus />存版本 <small>Ctrl+S</small></button>
-        <button class="outline" :disabled="busy" @click="action('preview')"><Eye />预览</button>
-        <button class="primary copy" :class="{ done: copied }" title="复制拼接内容并保存版本 (Ctrl+Shift+C)"
-          :aria-label="copied ? '已复制' : '复制'" :aria-disabled="busy" @click="action('copy')">
-          <span class="roll" aria-hidden="true"><span><Copy /></span><span><Check :stroke-width="2.8" /></span></span>
-          <span class="roll" aria-hidden="true"><span>复制</span><span>已复制</span></span>
-          <small>Ctrl+Shift+C</small>
+      <div class="tools">
+        <button title="在光标处插入本地文件路径" :disabled="picking || historyOpen" @click="pickFiles"><Paperclip />插入附件</button>
+        <button class="panel-toggle" :aria-expanded="panelVisible" @click="togglePanel">
+          <Layers />模板 {{ templateCount }}
         </button>
       </div>
     </header>
     <div class="work">
-      <section class="draft" :inert="clearing" @dragover.capture="blockTreeDrop" @drop.capture="blockTreeDrop">
+      <section class="draft" :inert="clearing" @dragover.capture="blockTreeDrop" @drop.capture="blockTreeDrop"
+        @keydown.capture="skillMenu.keydown($event)" @focusout="skillMenu?.close()"
+        @compositionstart.capture="skillMenu.close()" @compositionend.capture="skillMenu.input($event)"
+        @input.capture="skillMenu.input($event)">
+        <SkillMenu ref="skillMenu" :context="skillContext" />
         <input v-model="titleModel" class="title" placeholder="未命名任务" aria-label="任务标题"
           @keydown.enter="!$event.isComposing && focusBody()" />
         <div class="metadata">
@@ -353,10 +366,16 @@ async function action(type, revision) {
               <button :aria-pressed="!historyOpen && source" @click="setSource(true)">源码</button>
               <button :aria-pressed="historyOpen" @click="historyOpen = !historyOpen"><History />历史</button>
             </div>
-            <button title="在光标处插入本地文件路径" :disabled="picking || historyOpen" @click="pickFiles"><Paperclip />插入附件</button>
-            <button class="panel-toggle" :aria-expanded="panelVisible" @click="togglePanel">
-              <Layers />模板 {{ selected.templateIds.length }}
-            </button>
+            <div class="actions">
+              <button title="快速存版本 (Ctrl+S)" :disabled="busy" @click="action('save')"><BookmarkPlus />存版本</button>
+              <button class="clear" title="保存版本并清空正文" :disabled="busy || !clean(bodyModel)" @click="action('clear')">保存并清空</button>
+              <button class="outline" :disabled="busy" @click="action('preview')"><Eye />预览</button>
+              <button class="primary copy" :class="{ done: copied }" title="复制拼接内容并保存版本 (Ctrl+Shift+C)"
+                :aria-label="copied ? '已复制' : '复制'" :aria-disabled="busy" @click="action('copy')">
+                <span class="roll" aria-hidden="true"><span><Copy /></span><span><Check :stroke-width="2.8" /></span></span>
+                <span class="roll" aria-hidden="true"><span>复制</span><span>已复制</span></span>
+              </button>
+            </div>
           </div>
         </div>
         <HistoryDialog v-if="historyOpen" @close="setSource(source)" @apply="confirmChange" @copy="copyOriginal" />
@@ -378,12 +397,11 @@ async function action(type, revision) {
       </div>
     </div>
     <dialog ref="confirmation" class="confirm" aria-labelledby="change-title">
-      <strong id="change-title">{{ pending?.item ? '应用正文原稿？' : '保存版本并清空正文？' }}</strong>
-      <p v-if="pending?.item">将用「{{ pending.item.title || '未命名任务' }}」的历史原稿覆盖当前任务正文。需要保留当前内容时，请先存版本。</p>
-      <p v-else>保存当前版本后，将清空本任务正文。可在历史中重新应用原稿。</p>
+      <strong id="change-title">应用正文原稿？</strong>
+      <p>将用「{{ pending?.item.title || '未命名任务' }}」的历史原稿覆盖当前任务正文。需要保留当前内容时，请先存版本。</p>
       <div class="actions">
         <button autofocus @click="confirmation.close()">取消</button>
-        <button class="primary" @click="acceptChange">{{ pending?.item ? '确认覆盖' : '保存并清空' }}</button>
+        <button class="primary" @click="acceptChange">确认覆盖</button>
       </div>
     </dialog>
     <dialog ref="previewDialog" aria-label="拼接预览" @close="preview = null">
@@ -424,14 +442,10 @@ async function action(type, revision) {
 .path button span, .path strong span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kind { color: var(--muted); font-size: 13px; font-weight: 500; }
 .actions { flex: none; margin-left: auto; gap: 10px; flex-wrap: wrap; max-width: 100%; }
-.actions small { opacity: .8; }
 .actions .clear { color: #b44924; }
 .confirm { width: min(400px, 90vw); padding: 24px; background: var(--paper); }
 .confirm p { line-height: 1.7; overflow-wrap: anywhere; }
 .confirm .actions { justify-content: flex-end; }
-@container (max-width: 790px) {
-  .actions small { display: none; }
-}
 button {
   border: 1px solid transparent; background: transparent; padding: 0 11px; height: 36px;
   border-radius: 9px; color: inherit; cursor: pointer; font: inherit; font-size: 13px;
@@ -506,19 +520,11 @@ dialog::backdrop { background: #15223d5c; }
   overflow-wrap: anywhere; font: inherit; line-height: 1.85; user-select: text;
 }
 .preview .commands:last-child { border-top: 1px solid var(--line); border-bottom: none; }
-@container sheet (max-width: 540px) {
-  .tools { width: 100%; }
-}
 @container sheet (max-width: 365px) {
   .time { display: none; }
 }
-@container (max-width: 650px) {
-  .path { display: none; }
-  .actions { gap: 4px; }
-  .actions button { padding-inline: 7px; gap: 4px; }
-}
-@container (max-width: 350px) {
-  .actions { flex: 1; flex-wrap: wrap; justify-content: space-between; }
+@container sheet (max-width: 450px) {
+  .metadata .tools { width: 100%; }
   .actions button:not(.copy) svg { display: none; }
 }
 </style>

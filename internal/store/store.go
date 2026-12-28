@@ -5,20 +5,23 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
 type Node struct {
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"`
-	ParentID    string   `json:"parentId"`
-	Title       string   `json:"title"`
-	Body        string   `json:"body"`
-	Tags        []string `json:"tags"`
-	TemplateIDs []string `json:"templateIds"`
-	UpdatedAt   string   `json:"updatedAt"`
+	ID               string            `json:"id"`
+	Kind             string            `json:"kind"`
+	ParentID         string            `json:"parentId"`
+	Title            string            `json:"title"`
+	Body             string            `json:"body"`
+	Tags             []string          `json:"tags"`
+	TemplateIDs      []string          `json:"templateIds"`
+	Params           map[string]string `json:"params"`
+	TemplateOverride bool              `json:"templateOverride"`
+	UpdatedAt        string            `json:"updatedAt"`
 }
 
 type Template struct {
@@ -48,18 +51,20 @@ type State struct {
 }
 
 type request struct {
-	Clear       bool     `json:"clear"`
-	Op          string   `json:"op"`
-	Revision    *uint64  `json:"revision"`
-	ID          string   `json:"id"`
-	IDs         []string `json:"ids"`
-	Kind        string   `json:"kind"`
-	ParentID    *string  `json:"parentId"`
-	BeforeID    string   `json:"beforeId"`
-	Title       *string  `json:"title"`
-	Body        *string  `json:"body"`
-	Tags        []string `json:"tags"`
-	TemplateIDs []string `json:"templateIds"`
+	Clear            bool              `json:"clear"`
+	Op               string            `json:"op"`
+	Revision         *uint64           `json:"revision"`
+	ID               string            `json:"id"`
+	IDs              []string          `json:"ids"`
+	Kind             string            `json:"kind"`
+	ParentID         *string           `json:"parentId"`
+	BeforeID         string            `json:"beforeId"`
+	Title            *string           `json:"title"`
+	Body             *string           `json:"body"`
+	Tags             []string          `json:"tags"`
+	TemplateIDs      []string          `json:"templateIds"`
+	Params           map[string]string `json:"params"`
+	TemplateOverride *bool             `json:"templateOverride"`
 }
 
 type response struct {
@@ -165,18 +170,53 @@ func (s *State) templateBody(id string) (string, error) {
 	return s.Templates[i].Body, nil
 }
 
+var placeholder = regexp.MustCompile(`\{\{[^{}\r\n]+\}\}`)
+
+func render(text string, params map[string]string) string {
+	return cleanText(placeholder.ReplaceAllStringFunc(text, func(match string) string {
+		key := strings.TrimSpace(match[2 : len(match)-2])
+		if value, ok := params[key]; key != "" && ok {
+			return value
+		}
+		return match
+	}))
+}
+
 func (s *State) compose(n Node) (string, error) {
-	parts := make([]string, 0, len(n.TemplateIDs)+1)
-	for _, id := range n.TemplateIDs {
+	ids := n.TemplateIDs
+	params := map[string]string{}
+	parent := n.ParentID
+	for depth := 0; parent != ""; depth++ {
+		i := s.nodeIndex(parent)
+		if i < 0 || depth >= len(s.Nodes) {
+			return "", errors.New("父节点不存在或层级循环")
+		}
+		p := &s.Nodes[i]
+		parent = p.ParentID
+		if p.Kind != "topic" {
+			continue
+		}
+		// 模板整组继承；即使模板已确定，仍需向上查找缺少的参数。
+		if !n.TemplateOverride && len(ids) == 0 && len(p.TemplateIDs) > 0 {
+			ids = p.TemplateIDs
+		}
+		for key, value := range p.Params {
+			if _, found := params[key]; !found {
+				params[key] = value
+			}
+		}
+	}
+	parts := make([]string, 0, len(ids)+1)
+	for _, id := range ids {
 		body, err := s.templateBody(id)
 		if err != nil {
 			return "", err
 		}
-		if body = cleanText(body); body != "" {
+		if body = render(body, params); body != "" {
 			parts = append(parts, body)
 		}
 	}
-	if body := cleanText(n.Body); body != "" {
+	if body := render(n.Body, params); body != "" {
 		parts = append(parts, body)
 	}
 	return strings.Join(parts, "\n\n"), nil
@@ -278,6 +318,9 @@ func (s *State) apply(q request, out *response) error {
 			return err
 		}
 		n := Node{ID: id, Kind: q.Kind, Title: title, Tags: []string{}, TemplateIDs: []string{}, UpdatedAt: now()}
+		if n.Kind == "topic" {
+			n.Params = map[string]string{}
+		}
 		if q.ParentID != nil {
 			n.ParentID = *q.ParentID
 		}
@@ -289,6 +332,20 @@ func (s *State) apply(q request, out *response) error {
 		return nil
 	case "template", "deleteTemplate":
 		return s.editTemplate(q, out)
+	case "deleteHistory":
+		if q.Revision == nil {
+			return errors.New("删除历史记录必须提供 revision")
+		}
+		if strings.TrimSpace(q.ID) == "" {
+			return errors.New("历史记录 id 不能为空")
+		}
+		for i := range s.History {
+			if s.History[i].ID == q.ID {
+				s.History = slices.Delete(s.History, i, i+1)
+				return nil
+			}
+		}
+		return errors.New("历史记录不存在")
 	case "historyTags":
 		if q.Tags == nil {
 			return errors.New("需要 tags，清空标签请传空数组")
@@ -308,20 +365,27 @@ func (s *State) apply(q request, out *response) error {
 			return errors.New("节点不存在")
 		}
 		n := &s.Nodes[i]
-		if n.Kind == "topic" {
-			switch q.Op {
-			case "preview", "snapshot":
-				return errors.New("专题不能预览或保存版本")
-			case "update":
-				if len(q.TemplateIDs) > 0 {
-					return errors.New("专题不能关联模板")
-				}
-			}
-		}
 		switch q.Op {
 		case "move":
 			return s.move(i, q)
 		case "update":
+			if q.Params != nil {
+				if n.Kind != "topic" {
+					return errors.New("仅专题可设置参数")
+				}
+				for key := range q.Params {
+					if key == "" || strings.TrimSpace(key) != key || strings.ContainsAny(key, "{}\r\n") {
+						return errors.New("参数名不能为空、含首尾空白、大括号或换行符")
+					}
+				}
+				n.Params = q.Params
+			}
+			if q.TemplateOverride != nil {
+				if n.Kind != "task" {
+					return errors.New("仅任务可覆盖继承模板")
+				}
+				n.TemplateOverride = *q.TemplateOverride
+			}
 			if q.ParentID != nil {
 				n.ParentID = *q.ParentID
 				if err := s.checkParent(*n); err != nil {
@@ -347,6 +411,9 @@ func (s *State) apply(q request, out *response) error {
 			}
 			n.UpdatedAt = now()
 		default:
+			if n.Kind == "topic" {
+				return errors.New("专题不能预览或保存版本")
+			}
 			text, err := s.compose(*n)
 			if err != nil {
 				return err
@@ -442,13 +509,14 @@ func (s *State) editTemplate(q request, out *response) error {
 
 func example() State {
 	at := now()
-	ui := Template{ID: "ui", ParentID: "frontend", Title: "响应式布局", Body: "使用语义化 HTML 和 CSS，确保手机和桌面浏览器都能正常显示。"}
+	params := map[string]string{"应用": "待办清单", "存储": "localStorage"}
+	ui := Template{ID: "ui", ParentID: "frontend", Title: "响应式布局", Body: "使用语义化 HTML 和 CSS，确保{{ 应用 }}在手机和桌面浏览器上都能正常显示。"}
 	a11y := Template{ID: "a11y", ParentID: "frontend", Title: "无障碍交互", Body: "确保所有操作都能用键盘完成，焦点清晰可见，并为表单控件提供标签。"}
 	old := "开发一个待办清单页面，支持添加任务和标记完成。"
 	return State{
 		Nodes: []Node{
-			{ID: "web", Kind: "topic", Title: "Web 开发示例", Body: "开发一个待办清单应用。试着编辑任务正文，调整模板顺序，再预览完整提示词。", Tags: []string{}, TemplateIDs: []string{}, UpdatedAt: at},
-			{ID: "todo", ParentID: "web", Kind: "task", Title: "搭建待办清单页面", Body: old + "用 localStorage 保存任务，刷新后恢复列表。没有任务时显示添加引导。", Tags: []string{"前端", "页面"}, TemplateIDs: []string{"ui", "a11y"}, UpdatedAt: at},
+			{ID: "web", Kind: "topic", Title: "Web 开发示例", Body: "试着调整专题模板顺序，修改应用和存储参数，再预览「搭建待办清单页面」任务。", Tags: []string{}, TemplateIDs: []string{"ui", "a11y"}, Params: params, UpdatedAt: at},
+			{ID: "todo", ParentID: "web", Kind: "task", Title: "搭建待办清单页面", Body: "开发一个{{ 应用 }}页面，支持添加任务和标记完成。用 {{ 存储 }} 保存任务，刷新后恢复列表。没有任务时显示添加引导。", Tags: []string{"前端", "页面"}, TemplateIDs: []string{}, UpdatedAt: at},
 			{ID: "filter", ParentID: "web", Kind: "task", Title: "增加状态筛选", Body: "在列表顶部增加全部、待办、已完成三个筛选项，显示各自的任务数量。切换筛选时保留输入框中的草稿。", Tags: []string{"交互"}, TemplateIDs: []string{"a11y"}, UpdatedAt: at},
 		},
 		Templates: []Template{
@@ -458,7 +526,7 @@ func example() State {
 			{ID: "prototype", Title: "快速原型", Body: "尽可能快速开发出原型，不需要测试代码，后续迭代即可。"},
 		},
 		History: []History{
-			{ID: "draft", NodeID: "todo", Title: "待办清单初稿", Body: old, Text: ui.Body + "\n\n" + old, CreatedAt: at, UpdatedAt: at, Tags: []string{"初稿"}},
+			{ID: "draft", NodeID: "todo", Title: "待办清单初稿", Body: old, Text: render(ui.Body, params) + "\n\n" + old, CreatedAt: at, UpdatedAt: at, Tags: []string{"初稿"}},
 		},
 	}
 }
