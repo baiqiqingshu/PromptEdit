@@ -107,13 +107,15 @@ function selectedText({ doc, selection: { from, to } }) {
   return rows.join('\n')
 }
 
-function pasteText(view, text, template = false) {
-  const { doc, schema, selection, storedMarks, tr } = view.state
+function pasteText(view, text, template = false, pos) {
+  const { doc, schema, tr } = view.state
+  if (pos != null) tr.setSelection(Selection.near(doc.resolve(pos)))
+  const { selection, storedMarks } = tr
   const { $from, $to } = selection
   const inCode = $from.parent.type.spec.code && $from.sameParent($to)
   if (!inCode) text = normalizePrompt(text)
   const parsed = !inCode && parseOrderedPrompt(editor.value.markdown, text, template)
-  const wholeBody = !inCode && selectsBody(view.state)
+  const wholeBody = !inCode && selectsBody(tr)
   const blank = doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph &&
     !doc.firstChild.content.size && (!!parsed || !storedMarks?.length)
 
@@ -263,10 +265,19 @@ function insertPaths(paths) {
   }).insertContent(nodes).run()
 }
 
-function insertText(text) {
+function dropPoint(event) {
+  const view = editor.value?.view
+  if (!view || view.composing || !view.dom.contains(event.target)) return
+  const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
+  if (!hit) return
+  const { from: pos } = Selection.near(view.state.doc.resolve(hit.pos))
+  return { pos, rect: view.coordsAtPos(pos) }
+}
+
+function insertText(text, pos) {
   const instance = editor.value
   if (!instance || !text) return false
-  pasteText(instance.view, text, true)
+  pasteText(instance.view, text, true, pos)
   focus()
   return true
 }
@@ -289,7 +300,7 @@ function skillCursor() {
   }
 }
 
-defineExpose({ focus, insertPaths, insertText, skillCursor })
+defineExpose({ focus, insertPaths, insertText, skillCursor, dropPoint })
 
 const tools = [
   ['一级标题', Heading1, 'heading', 'toggleHeading', { level: 1 }],

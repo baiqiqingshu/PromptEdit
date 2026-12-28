@@ -21,13 +21,16 @@ type App struct {
 	storageMu   sync.Mutex
 	location    store.Location
 	locationErr error
+	windows     windowCommands
 }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.storageMu.Lock()
-	defer a.storageMu.Unlock()
 	a.location, a.locationErr = store.ResolveLocation()
+	a.windows.gate = make(chan struct{}, 1)
+	a.storageMu.Unlock()
+	a.startWindowCommands(ctx)
 }
 
 func (a *App) Run(request string) (string, error) {
@@ -64,6 +67,14 @@ func (a *App) StorageInfo() (store.Location, error) {
 func (a *App) ChangeStorage(mode, dir string, copyCurrent bool) (store.Location, error) {
 	a.storageMu.Lock()
 	defer a.storageMu.Unlock()
+	// Never wait for a frontend acknowledgement while holding storageMu:
+	// the frontend may need Run to finish the command.
+	select {
+	case a.windows.gate <- struct{}{}:
+		defer func() { <-a.windows.gate }()
+	default:
+		return store.Location{}, errors.New("窗口命令执行中，请稍后再切换工作区")
+	}
 	if a.locationErr != nil && (a.location.Mode != "custom" || copyCurrent) {
 		return store.Location{}, a.locationErr
 	}

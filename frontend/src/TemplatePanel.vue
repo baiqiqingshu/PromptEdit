@@ -1,10 +1,11 @@
 <script setup>
-import { computed, inject, nextTick, ref } from 'vue'
-import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, Layers, Settings2 } from 'lucide-vue-next'
+import { computed, inject, nextTick, onBeforeUnmount, ref } from 'vue'
+import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, Layers, Settings2, TextCursorInput } from 'lucide-vue-next'
+import { startTemplateDrag } from './templateInsertion.js'
 import { useTemplateTree } from './templateTree.js'
 import { effectiveParams, replaceParams, templateSource } from './topicTemplates.js'
 
-const emit = defineEmits(['manage', 'insert'])
+const emit = defineEmits(['manage', 'insert', 'templateDrag'])
 const { state, selected, patch } = inject('workspace')
 const expanded = ref(null)
 const list = ref(null)
@@ -26,6 +27,32 @@ const groups = computed(() => {
     { title: '可用模板', active: false, count: available.length, items: visible.value.filter(item => shown.has(item.id)) },
   ]
 })
+
+const dragging = ref(null)
+let suppressClick = false
+function startDrag(event, item) {
+  if (topic.value || event.target !== event.currentTarget) return
+  suppressClick = true
+  const text = renderBody(item)
+  if (!text) return event.preventDefault()
+  dragging.value = item.id
+  emit('templateDrag', startTemplateDrag(event.dataTransfer, text))
+}
+
+function endDrag() {
+  if (dragging.value === null) return
+  dragging.value = null
+  emit('templateDrag', null)
+}
+onBeforeUnmount(endDrag)
+
+function guardClick(event) {
+  // A fresh pointerdown starts a new click; keyboard activation has detail 0.
+  if (suppressClick && event.detail) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
 
 function choose(templateIds) {
   patch(topic.value ? { templateIds } : { templateIds, templateOverride: true })
@@ -92,10 +119,12 @@ async function move(id, offset, event) {
           <ChevronDown :size="14" /><Folder :size="15" /><span class="name">{{ item.title }}</span>
         </button>
         <article v-else :class="{ active: group.active }">
-          <div class="row">
+          <div class="row" :draggable="!topic" :class="{ dragging: dragging === item.id }"
+            @pointerdown.capture="suppressClick = false" @click.capture="guardClick"
+            @dragstart="startDrag($event, item)" @dragend="endDrag">
             <label>
               <span v-if="group.active" class="order" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</span>
-              <span class="name" :title="path(item)">{{ item.title }}</span>
+              <span class="name" :title="topic ? path(item) : `${path(item)} · 拖到正文插入`">{{ item.title }}</span>
               <span class="selection">
                 <input type="checkbox" :value="item.id" :aria-label="item.title" :checked="group.active" @change="toggle(item.id, $event)" />
                 <span class="box"><Check v-if="group.active" :size="12" :stroke-width="3" /></span>
@@ -110,7 +139,7 @@ async function move(id, offset, event) {
               </button>
             </div>
             <button v-if="!topic" class="insert" :aria-label="`插入正文 ${item.title}`" title="直接插入正文，不改变拼接选择"
-              @mousedown.prevent @click="emit('insert', renderBody(item))">插入正文</button>
+              @mousedown.prevent @click="emit('insert', renderBody(item))"><TextCursorInput :size="16" /></button>
             <button :aria-expanded="expanded === item.id" :aria-label="`查看 ${item.title}`"
               :title="expanded === item.id ? '收起内容' : '查看内容'"
               @click="expanded = expanded === item.id ? null : item.id">
@@ -151,7 +180,12 @@ button:disabled { opacity: .32; cursor: default; }
 .folder { width: 100%; justify-content: flex-start; gap: 6px; padding-inline: 5px; font-weight: 600; height: 30px; }
 .folder svg { flex: none; }
 .folder[aria-expanded=false] svg:first-child { transform: rotate(-90deg); }
-.insert { padding: 0 4px; font-size: 12px; color: var(--accent); white-space: nowrap; flex: none; }
+.insert { color: var(--accent); flex: none; }
+@media (hover: hover) {
+  .row:not(:hover):not(:focus-within) .insert { opacity: 0; pointer-events: none; }
+}
+.row[draggable=true], .row[draggable=true] label { cursor: grab; user-select: none; }
+.row.dragging { opacity: .5; }
 .scroll { flex: 1; overflow: auto; padding: 0 9px 12px; }
 section { padding: 10px 0; }
 section + section { border-top: 1px solid var(--line); }

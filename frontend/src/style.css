@@ -98,16 +98,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 #app .manager { --gutter: clamp(10px, 1.2vw, 20px); font-size: var(--compact-size); }
 #app .manager :is(header, .library) { flex-basis: var(--bar-height); }
 #app .manager h2 { font-size: 15px; }
-#app .manager button { height: 28px; padding-inline: 9px; gap: 5px; }
-#app .manager .actions { margin: 8px 10px; }
-#app .manager .actions button { padding-inline: 4px; }
-#app .manager .search { margin-inline: 10px; }
-#app .manager .search input { height: 27px; }
-#app .manager .caption { margin: 10px 13px 3px; }
-#app .manager .list { padding: 2px 7px 10px; }
-#app .manager .list button { height: 26px; padding-inline: 4px; gap: 5px; }
-#app .manager .list .fold { padding: 0; }
-#app .manager .list strong { font-size: var(--compact-size); }
+#app .manager button:where(.workspace *, .back) { height: 28px; padding-inline: 9px; gap: 5px; }
 #app .manager .destination { margin-top: 6px; }
 #app .manager .destination select { padding: 4px; }
 #app .manager form { margin-block: 10px; padding: 10px var(--gutter) 12px; }

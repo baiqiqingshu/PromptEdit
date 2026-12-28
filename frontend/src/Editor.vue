@@ -5,6 +5,7 @@ import {
   Plus, Tag, X
 } from 'lucide-vue-next'
 import TemplatePanel from './TemplatePanel.vue'
+import { sourceDropPoint, templateType } from './templateInsertion.js'
 import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
 import SkillMenu from './SkillMenu.vue'
@@ -13,6 +14,7 @@ import ImageLinks from './ImageLinks.vue'
 import { pasteImages } from './imagePaste.js'
 import { cleanClipboard as clean } from './orderedPrompt.js'
 import { effectiveIds } from './topicTemplates.js'
+import { matchTaskShortcut, shortcutTitle } from './taskShortcuts.js'
 
 defineEmits(['templates'])
 const { state, selected, select, patch, run, flush, notify } = inject('workspace')
@@ -64,6 +66,15 @@ watch(() => state.value.revision, () => {
   }
 })
 const picking = ref(false)
+const editorBusy = computed(() => busy.value || picking.value)
+
+function showBody() {
+  historyOpen.value = false
+  drawer.value = false
+}
+
+defineExpose({ showBody, editorBusy })
+
 const updated = computed(() => {
   const date = new Date(selected.value.updatedAt)
   return isNaN(date) ? '' : date.toLocaleString('zh-CN', {
@@ -126,25 +137,61 @@ function setSource(enabled) {
   nextTick(focusBody)
 }
 
-function blockTreeDrop(event) {
-  if (!event.dataTransfer?.types.includes('application/x-prompttree-node')) return
+const templateDrag = ref(null)
+const dropCaret = ref(null)
+function setTemplateDrag(read) {
+  templateDrag.value = read
+  dropCaret.value = null
+}
+
+function canInsertTemplate() {
+  return current() && !clearing.value && !confirmation.value?.open && preview.value === null
+}
+
+function draftDrag(event) {
+  const data = event.dataTransfer
+  if (!data || data.types.includes('Files')) return
+  const tree = data.types.includes('application/x-prompttree-node')
+  if (!tree && !data.types.includes(templateType)) return
+  // Capture before textarea/ProseMirror handling, including rejected drops.
   event.preventDefault()
   event.stopPropagation()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
+  data.dropEffect = 'none'
+  dropCaret.value = null
+  if (tree || !templateDrag.value || historyOpen.value || !canInsertTemplate()) return
+  const point = source.value
+    ? event.target === body.value && sourceDropPoint(body.value, event.clientX, event.clientY)
+    : rich.value?.dropPoint(event)
+  if (!point) return
+  if (event.type === 'dragover') {
+    data.dropEffect = 'copy'
+    const { left, top, bottom } = point.rect
+    dropCaret.value = { left: `${left}px`, top: `${top}px`, height: `${bottom - top}px` }
+    return
+  }
+  const text = templateDrag.value(data)
+  setTemplateDrag(null)
+  if (!text) return
+  data.dropEffect = 'copy'
+  drawer.value = false
+  writeTemplate(text, point.pos)
 }
 
 function insertTemplate(text) {
-  if (!current() || !text || clearing.value || confirmation.value.open || preview.value !== null) return
+  if (!text || !canInsertTemplate()) return
   drawer.value = false
   historyOpen.value = false
   nextTick(() => {
-    if (!current()) return
-    if (!source.value) return rich.value?.insertText(text)
-    const field = body.value
-    field.focus()
-    field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end')
-    patch({ body: field.value })
+    if (canInsertTemplate()) writeTemplate(text)
   })
+}
+
+function writeTemplate(text, pos) {
+  if (!source.value) return rich.value?.insertText(text, pos)
+  const field = body.value
+  field.focus()
+  field.setRangeText(text, pos ?? field.selectionStart, pos ?? field.selectionEnd, 'end')
+  patch({ body: field.value })
 }
 
 function insertPaths(paths) {
@@ -218,17 +265,16 @@ onBeforeUnmount(() => {
 
 function shortcut(event) {
   if (!current() || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-      !(event.ctrlKey || event.metaKey) || event.altKey || root.value.closest('[inert]') ||
+      !(event.ctrlKey || event.metaKey || event.altKey) || root.value.closest('[inert]') ||
       document.querySelector('dialog[open], [aria-modal="true"]') ||
       (event.target !== document.body && !root.value.contains(event.target)) ||
       event.target.closest?.('.templates, .tags input')) return
-  const key = event.key.toLowerCase()
-  const copy = key === 'c' && event.shiftKey
-  if (!copy && (key !== 's' || event.shiftKey)) return
+  const type = matchTaskShortcut(event)
+  if (!type) return
   event.preventDefault()
   event.stopPropagation()
   // History can leave focus on the mode button or body, outside the timeline.
-  if (!historyOpen.value && !event.repeat) action(copy ? 'copy' : 'save')
+  if (!historyOpen.value && !event.repeat) action(type)
 }
 
 async function writeClipboard(text) {
@@ -341,8 +387,9 @@ async function action(type) {
         </button>
       </div>
     </header>
-    <div class="work">
-      <section class="draft" :inert="clearing" @dragover.capture="blockTreeDrop" @drop.capture="blockTreeDrop"
+    <div class="work" :class="{ 'template-drag': templateDrag }">
+      <section class="draft" :class="{ 'drop-ready': dropCaret }" :inert="clearing"
+        @dragover.capture="draftDrag" @drop.capture="draftDrag" @dragleave.capture="dropCaret = null"
         @keydown.capture="skillMenu.keydown($event)" @focusout="skillMenu?.close()"
         @compositionstart.capture="skillMenu.close()" @compositionend.capture="skillMenu.input($event)"
         @input.capture="skillMenu.input($event)">
@@ -367,10 +414,10 @@ async function action(type) {
               <button :aria-pressed="historyOpen" @click="historyOpen = !historyOpen"><History />历史</button>
             </div>
             <div class="actions">
-              <button title="快速存版本 (Ctrl+S)" :disabled="busy" @click="action('save')"><BookmarkPlus />存版本</button>
+              <button :title="shortcutTitle('save', '快速存版本')" :disabled="busy" @click="action('save')"><BookmarkPlus />存版本</button>
               <button class="clear" title="保存版本并清空正文" :disabled="busy || !clean(bodyModel)" @click="action('clear')">保存并清空</button>
               <button class="outline" :disabled="busy" @click="action('preview')"><Eye />预览</button>
-              <button class="primary copy" :class="{ done: copied }" title="复制拼接内容并保存版本 (Ctrl+Shift+C)"
+              <button class="primary copy" :class="{ done: copied }" :title="shortcutTitle('copy', '复制拼接内容并保存版本')"
                 :aria-label="copied ? '已复制' : '复制'" :aria-disabled="busy" @click="action('copy')">
                 <span class="roll" aria-hidden="true"><span><Copy /></span><span><Check :stroke-width="2.8" /></span></span>
                 <span class="roll" aria-hidden="true"><span>复制</span><span>已复制</span></span>
@@ -393,8 +440,11 @@ async function action(type) {
       <div v-if="narrow && drawer" class="shade" @click="drawer = false" />
       <div v-if="panelVisible" class="templates" :class="{ floating: narrow }">
         <button v-if="narrow" class="close" @click="drawer = false"><X />收起模板</button>
-        <TemplatePanel @insert="insertTemplate" @manage="drawer = false; $emit('templates')" />
+        <TemplatePanel @insert="insertTemplate" @template-drag="setTemplateDrag" @manage="drawer = false; $emit('templates')" />
       </div>
+      <Teleport to="body">
+        <span v-if="dropCaret" class="drop-caret" :style="dropCaret" aria-hidden="true" />
+      </Teleport>
     </div>
     <dialog ref="confirmation" class="confirm" aria-labelledby="change-title">
       <strong id="change-title">应用正文原稿？</strong>
@@ -504,6 +554,15 @@ footer span:last-child { margin-left: auto; gap: 4px; }
 footer svg { color: var(--accent); }
 .templates { display: flex; width: 282px; min-height: 0; background: var(--panel); flex-shrink: 0; }
 .shade { position: absolute; inset: 0; background: #15223d26; z-index: 1; }
+.template-drag :is(.shade, .floating) { opacity: 0; pointer-events: none; }
+.template-drag .draft > textarea, .template-drag :deep(.rich-body .scroll) {
+  outline: 1px dashed var(--accent); outline-offset: -1px;
+}
+.drop-ready > textarea, .drop-ready :deep(.rich-body .scroll) { background: var(--soft); }
+.drop-caret {
+  position: fixed; pointer-events: none; z-index: 10; width: 3px; min-height: 12px;
+  background: var(--accent); border-radius: 2px;
+}
 .floating {
   position: absolute; inset: 0 0 0 auto; z-index: 2; flex-direction: column;
   max-width: 100%; box-shadow: -8px 0 24px #15223d14; overflow: auto;

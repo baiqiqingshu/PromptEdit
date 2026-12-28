@@ -1,5 +1,5 @@
 <script setup>
-import { provide, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, GitFork, Save, X } from 'lucide-vue-next'
 import Sidebar from './Sidebar.vue'
 import Editor from './Editor.vue'
@@ -41,12 +41,81 @@ watch(fontSize, (size, previous) => {
 }, { immediate: true })
 
 const opening = ref(false)
+const sidebarRef = ref(null)
+const editorRef = ref(null)
 const templateManager = ref(null)
 const { workspace, ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty } =
   useWorkspace(confirmClose)
 const { selected, run, select, flush } = workspace
 provide('workspace', workspace)
 const creating = ref(false)
+let composing = false
+
+function checkWindow() {
+  if (closing.value) throw new Error('窗口正在关闭')
+  if (conflict.value) throw new Error('请先处理草稿冲突')
+  if (document.querySelector('dialog[open], [aria-modal="true"]')) throw new Error('请先关闭弹窗')
+  if (composing) throw new Error('请先完成输入')
+  if (creating.value || editorRef.value?.editorBusy || templateManager.value?.busy ||
+      document.querySelector('.settings > header button:disabled')) {
+    throw new Error('窗口正在处理其他操作')
+  }
+}
+
+function checkOpen() {
+  checkWindow()
+  if (templateManager.value?.dirty) throw new Error('模板有未保存的修改，请先保存或手动关闭')
+  if (document.querySelector('.params input[name="paramName"]')?.value) {
+    throw new Error('请先完成新增专题参数')
+  }
+}
+
+async function updateWindow(op, id) {
+  if (opening.value) throw new Error('窗口正在切换页面')
+  if (op === 'refresh') {
+    checkWindow()
+    await refresh('window', checkWindow)
+    templateManager.value?.refreshCurrent()
+    await nextTick()
+    return
+  }
+  if (!id) throw new Error('缺少任务或专题 ID')
+  checkOpen()
+  opening.value = true
+  try {
+    // 专题名称、参数名和标签在失焦时才写入草稿。
+    document.activeElement?.blur?.()
+    await refresh('window', checkOpen)
+    if (!workspace.state.value.nodes.some(node => node.id === id)) throw new Error('找不到指定的任务或专题')
+    await select(id)
+    checkOpen()
+    if (selected.value?.id !== id) throw new Error('任务或专题已不存在')
+    closePage()
+    await nextTick()
+    editorRef.value?.showBody()
+    await sidebarRef.value?.revealCurrent()
+  } finally {
+    opening.value = false
+  }
+}
+
+async function windowCommand({ token, op, id }) {
+  let failure = ''
+  try {
+    if (op === 'open' || op === 'refresh') await updateWindow(op, id)
+    else if (op !== 'windows' && op !== 'focus') throw new Error('未知窗口命令')
+  } catch (reason) {
+    failure = reason?.message || String(reason || '窗口命令执行失败')
+  } finally {
+    const node = selected.value
+    await window.go.main.App.CompleteWindowCommand(
+      String(token), node?.id ?? '', page.value || node?.kind || 'empty', failure)
+  }
+}
+
+let unsubscribe
+onMounted(() => { unsubscribe = window.runtime?.EventsOn('window-command', windowCommand) })
+onUnmounted(() => unsubscribe?.())
 
 async function openPage(name) {
   if (opening.value || closing.value) return
@@ -87,15 +156,17 @@ async function create(kind) {
 </script>
 
 <template>
-  <div class="workspace" :inert="opening || closing || !!conflict">
+  <div class="workspace" :inert="opening || closing || !!conflict"
+    @compositionstart.capture="composing = true" @compositionend.capture="composing = false"
+    @focusout.capture="composing = false">
     <div v-show="!page" class="sidebar-slot">
-      <Sidebar @templates="openPage('templates')" @storage="openPage('storage')" />
+      <Sidebar ref="sidebarRef" @templates="openPage('templates')" @storage="openPage('storage')" />
     </div>
     <TemplateManager v-if="page === 'templates'" ref="templateManager" class="pane"
       @dirty="setTemplateDirty" @close="closePage" />
     <StorageSettings v-else-if="page === 'storage'" v-model:font="font" v-model:font-size="fontSize"
       class="pane" @close="closePage" />
-    <Editor v-else-if="selected?.kind === 'task'" :key="selected.id" class="pane" @templates="openPage('templates')" />
+    <Editor v-else-if="selected?.kind === 'task'" ref="editorRef" :key="selected.id" class="pane" @templates="openPage('templates')" />
     <Topic v-else-if="selected" :key="selected.id" class="pane" />
     <main v-else class="pane empty">
       <div class="mark" aria-hidden="true"><GitFork :size="42" /></div>

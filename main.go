@@ -27,6 +27,7 @@ func main() {
 			EnableFileDrop: true,
 		},
 		OnStartup:     app.startup,
+		OnShutdown:    app.shutdown,
 		OnBeforeClose: app.beforeClose,
 		Bind:          []interface{}{app},
 	})

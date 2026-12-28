@@ -177,12 +177,17 @@ export function useWorkspace(confirmClose) {
     })
   }
 
-  function refresh(manual = true) {
+  function refresh(source = 'manual', checkWindow) {
     return enqueue(async () => {
+      checkWindow?.()
       if (closing.value || conflict.value) return
       const { state: data } = await request({ op: 'list' })
+      // A dialog may have opened while the list request was in flight.
+      checkWindow?.()
       if (!ready.value || saved.revision !== data.revision) merge(data)
-      if (draft && (manual || error.value)) await drain()
+      // Window refresh only reconciles the snapshot; leave autosave on its own schedule.
+      if (draft && source === 'window') return
+      if (draft && (source === 'manual' || error.value)) await drain()
       error.value = ''
     })
   }
@@ -236,7 +241,7 @@ export function useWorkspace(confirmClose) {
       if (polling || closing.value || conflict.value) return
       polling = true
       const finish = () => { polling = false }
-      refresh(false).then(finish, finish)
+      refresh('poll').then(finish, finish)
     }, 3000)
   })
   onUnmounted(() => {

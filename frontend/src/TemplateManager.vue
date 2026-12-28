@@ -32,7 +32,8 @@ const title = ref('')
 const body = ref('')
 const dirty = computed(() => parentId.value !== initialParent.value ||
   title.value !== (original.value?.title ?? '') || body.value !== (original.value?.body ?? ''))
-const references = computed(() => state.value.nodes.filter(node => node.templateIds?.includes(original.value?.id)).length)
+const referenceCount = id => state.value.nodes.filter(node => node.templateIds?.includes(id)).length
+const references = computed(() => referenceCount(original.value?.id))
 const busy = ref(false)
 const latest = computed(() => templates.value.find(t => t.id === original.value?.id))
 const changed = computed(() => !!original.value && (
@@ -69,7 +70,13 @@ watch(dirty, value => emit('dirty', value), { immediate: true })
 async function requestClose() {
   return !busy.value && (!dirty.value || window.confirm(`当前${label.value}尚未保存，确定放弃修改？`))
 }
-defineExpose({ requestClose })
+function refreshCurrent() {
+  if (busy.value || dirty.value || !changed.value) return
+  editorKey.value++
+  edit(latest.value ?? templates.value[0])
+}
+
+defineExpose({ requestClose, refreshCurrent, dirty, busy })
 
 async function pasteBody(event) {
   const key = editorKey.value
@@ -108,12 +115,12 @@ async function pasteBody(event) {
   }
 }
 
-async function choose(item, newFolder = false) {
+async function choose(item, newFolder = false, target = '') {
   if (item && original.value?.id === item.id && !changed.value) return
   if (await requestClose()) {
     editorKey.value++ // 切换或重新加载时隔离撤销历史。
-    const target = original.value?.kind === 'folder' ? original.value.id : initialParent.value
-    edit(item, newFolder, rows.value.some(t => t.id === target && t.kind === 'folder') ? target : '')
+    collapsed.value.delete(target)
+    edit(item, newFolder, target || '')
   }
 }
 
@@ -158,20 +165,89 @@ async function save() {
   }
 }
 
-async function removeTemplate() {
-  if (busy.value || !original.value || changed.value || nonempty.value) return
-  const warning = dirty.value ? '未保存的修改也将丢失。' : ''
-  const impact = folder.value ? '' : `将从引用它的 ${references.value} 个节点中移除此模板。`
-  if (!window.confirm(`确定永久删除「${original.value.title}」？\n${impact}${warning}此操作无法撤销。`)) return
+async function removeTemplate(item) {
+  const current = item.id === original.value?.id
+  if (busy.value || (current && (changed.value || nonempty.value))) return
+  const warning = current && dirty.value ? '未保存的修改也将丢失。' : ''
+  const directory = item.kind === 'folder'
+  const impact = directory ? '' : `将从引用它的 ${referenceCount(item.id)} 个节点中移除此模板。`
+  const revision = state.value.revision
+  if (!window.confirm(`确定永久删除「${item.title}」？\n${impact}${warning}此操作无法撤销。`)) return
   busy.value = true
   try {
-    await run({ op: 'deleteTemplate', get id() { return guardedId() } })
-    search.value = ''
-    editorKey.value++
-    notify(label.value + '已删除')
-    edit(templates.value.find(t => t.id === initialParent.value) || templates.value[0])
+    await run({ op: 'deleteTemplate', id: item.id }, revision)
+    notify(directory ? '目录已删除' : '模板已删除')
+    if (current) {
+      search.value = ''
+      editorKey.value++
+      edit(templates.value.find(t => t.id === initialParent.value) || templates.value[0])
+    }
   } catch {
     // run 已提示错误，保留当前选择。
+  } finally {
+    busy.value = false
+  }
+}
+
+const dragType = 'application/x-prompttree-template'
+const dragging = ref(null)
+const dropTarget = ref(null) // 空字符串表示根目录，null 表示无落点。
+let expandTimer
+
+function startDrag(event, item) {
+  if (busy.value) return event.preventDefault()
+  if (original.value?.id === item.id && (dirty.value || changed.value)) {
+    notify('请先保存修改或处理版本冲突，再移动当前项')
+    return event.preventDefault()
+  }
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData(dragType, item.id)
+  dragging.value = { id: item.id, parent: item.parentId || '', revision: state.value.revision }
+}
+
+function highlight(id) {
+  if (dropTarget.value === id) return
+  clearTimeout(expandTimer)
+  dropTarget.value = id
+  if (id && collapsed.value.has(id) && !search.value.trim()) {
+    expandTimer = setTimeout(() => collapsed.value.delete(id), 500)
+  }
+}
+
+function endDrag() {
+  highlight(null)
+  dragging.value = null
+}
+onBeforeUnmount(endDrag)
+watch(() => state.value.revision, endDrag)
+
+function leaveTarget(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) highlight(null)
+}
+
+async function handleDrag(event, target) {
+  const source = dragging.value
+  if (!source || !event.dataTransfer.types.includes(dragType)) return
+  event.preventDefault()
+  const destination = target?.id ?? ''
+  if (busy.value || (source.id === original.value?.id && (dirty.value || changed.value)) ||
+      destination === source.parent || destination === source.id ||
+      (target && (target.kind !== 'folder' || target.ancestors.some(a => a.id === source.id)))) {
+    highlight(null)
+    event.dataTransfer.dropEffect = 'none'
+    return
+  }
+  event.dataTransfer.dropEffect = 'move'
+  if (event.type === 'dragover') return highlight(destination)
+  endDrag()
+  busy.value = true
+  try {
+    await run({ op: 'template', id: source.id, parentId: destination }, source.revision)
+    reveal(source.id)
+    if (original.value?.id === source.id) edit(latest.value)
+    notify(`已移动到${target ? path(target) : '根目录'}`)
+  } catch {
+    // run 已提示错误，保留当前草稿。
   } finally {
     busy.value = false
   }
@@ -186,25 +262,36 @@ async function removeTemplate() {
             <h2>模板库</h2>
             <button class="back" :disabled="busy" @click="close"><ArrowLeft :size="16" />返回任务</button>
           </div>
-          <div class="actions">
-            <button class="create" :disabled="busy" @click="choose(null)"><Plus :size="16" />新建模板</button>
-            <button :disabled="busy" @click="choose(null, true)"><FolderPlus :size="16" />新建目录</button>
-          </div>
           <label class="search">
             <Search :size="16" />
             <input v-model="search" type="search" placeholder="搜索名称或内容" aria-label="搜索模板" />
           </label>
-          <div class="caption">{{ search.trim() ? '搜索结果' : '模板与目录' }} <span>{{ search.trim() ? results.length : rows.length }}</span></div>
-          <div class="list">
+          <div class="caption" :class="{ inside: dropTarget === '' }"
+            @dragover="handleDrag($event)" @drop="handleDrag($event)" @dragleave="leaveTarget">
+            <strong>{{ dragging ? '拖到此处移至根级' : search.trim() ? '搜索结果' : '模板与目录' }}</strong>
+            <span v-if="!dragging">{{ search.trim() ? results.length : rows.length }}</span>
+            <button title="在根目录新建目录" :disabled="busy" @click="choose(null, true)"><FolderPlus :size="16" /></button>
+            <button class="create" title="在根目录新建模板" :disabled="busy" @click="choose(null)"><Plus :size="17" /></button>
+          </div>
+          <div class="list" @dragover.self="handleDrag($event)" @drop.self="handleDrag($event)" @dragleave="leaveTarget">
             <div v-for="item in results" :key="item.id" class="entry"
-              :style="{ paddingLeft: search.trim() ? 0 : Math.min(item.ancestors.length, 8) * 13 + 'px' }">
+              :class="{ current: original?.id === item.id, dragging: dragging?.id === item.id, inside: dropTarget === item.id }"
+              :style="{ '--indent': (search.trim() ? 0 : Math.min(item.ancestors.length, 10) * 11) + 'px' }"
+              :draggable="!busy" @dragstart="startDrag($event, item)" @dragend="endDrag" @dragleave="leaveTarget"
+              @dragover="handleDrag($event, item)" @drop="handleDrag($event, item)">
               <button v-if="item.kind === 'folder' && !search.trim()" class="fold" :aria-label="`展开或收起 ${item.title}`"
                 :aria-expanded="!collapsed.has(item.id)" @click="toggleFolder(item.id)"><ChevronRight :size="15" /></button>
               <button class="item" :aria-pressed="original?.id === item.id"
                 :title="path(item)" :disabled="busy" @click="choose(item)">
-                <Folder v-if="item.kind === 'folder'" :size="16" /><FileText v-else :size="16" />
+                <Folder v-if="item.kind === 'folder'" :size="14" /><FileText v-else :size="14" />
                 <strong>{{ search.trim() ? path(item) : item.title }}</strong>
               </button>
+              <button class="quick add" :title="item.kind === 'folder' ? '在此目录新建模板' : '新建同级模板'"
+                :disabled="busy" @click="choose(null, false, item.kind === 'folder' ? item.id : item.parentId)"><Plus :size="15" /></button>
+              <button class="quick" :title="item.kind === 'folder' ? '新建子目录' : '新建同级目录'"
+                :disabled="busy" @click="choose(null, true, item.kind === 'folder' ? item.id : item.parentId)"><FolderPlus :size="15" /></button>
+              <button v-if="item.kind !== 'folder'" class="quick remove" title="删除模板"
+                :disabled="busy || (original?.id === item.id && changed)" @click="removeTemplate(item)"><Trash2 :size="14" /></button>
             </div>
             <p v-if="!results.length">{{ templates.length ? '未找到匹配的模板' : '暂无模板' }}</p>
           </div>
@@ -229,7 +316,7 @@ async function removeTemplate() {
           </div>
           <div class="heading">
             <label for="template-title">{{ label }}名称</label>
-            <button v-if="original" type="button" class="danger" :disabled="busy || changed || nonempty" @click="removeTemplate">
+            <button v-if="original" type="button" class="danger" :disabled="busy || changed || nonempty" @click="removeTemplate(original)">
               <Trash2 :size="16" />{{ nonempty ? '请先清空目录' : '删除' + label }}
             </button>
           </div>
@@ -240,7 +327,7 @@ async function removeTemplate() {
               <option v-for="d in destinations" :key="d.id" :value="d.id">{{ path(d) }}</option>
             </select>
           </label>
-          <p v-if="folder">保存后，选中此目录再新建即可添加子目录或模板。修改所属目录并保存可移动整个目录。</p>
+          <p v-if="folder">保存后，可用目录右侧的按钮添加模板或子目录。拖到其他目录或顶部根级区域可移动整个目录。</p>
           <template v-else>
           <div class="body-heading">
             <span id="body-label">模板内容</span>
@@ -275,39 +362,60 @@ h2 { font-size: 17px; font-weight: 600; margin: 0; }
 aside, .workspace, form { display: flex; flex-direction: column; min-width: 0; }
 aside {
   --focus: #adcbff; --scroll-thumb: #435675; --scroll-hover: #6981a5;
-  flex: 0 0 clamp(264px, 22vw, 312px); color: #eff4ff; background: var(--nav);
+  --subtle: #afbfda;
+  flex: 0 0 264px; color: #e2eafb; background: var(--nav);
 }
 .library, header { flex: 0 0 52px; border-bottom: 1px solid var(--line); }
 .library { padding: 0 18px; border-color: #ffffff1a; }
 .library > svg { color: #95b5ff; }
 .back { margin-left: auto; color: #cbd8f1; background: #ffffff0d; font-size: 12px; height: 32px; }
-.actions { display: flex; gap: 6px; margin: 10px 16px; }
-.actions button { flex: 1; padding: 0 5px; border: 1px solid #ffffff26; }
 .create, .primary { color: white; background: var(--accent); height: 34px; font-weight: 600; }
 .create:hover:enabled, .primary:hover:enabled { filter: brightness(1.1); }
-.search { margin: 0 16px; padding: 0 10px; color: #abbcd9; border: 1px solid #ffffff26; background: #ffffff09; border-radius: 8px; }
+.search { margin: 2px 10px 0; padding: 0 9px; color: var(--subtle); border: 1px solid #ffffff26; background: #ffffff0a; border-radius: 8px; }
 .search:focus-within { border-color: var(--focus); }
-.search input { flex: 1; min-width: 0; border: 0; padding: 0; height: 34px; background: transparent; color: white; color-scheme: dark; outline: none; }
+.search input { flex: 1; min-width: 0; border: 0; padding: 0; height: 27px; background: transparent; color: white; color-scheme: dark; outline: none; }
 .search input::placeholder { color: #abbcd9; }
-.caption { margin: 10px 20px 2px; color: #afc0dd; font-size: 12px; }
+.caption { margin: 7px 10px 3px; padding-left: 4px; gap: 5px; color: var(--subtle); border-radius: 6px; }
+.caption strong { letter-spacing: .6px; }
 .caption span { font-variant-numeric: tabular-nums; }
-.list { overflow: auto; padding: 4px 12px 16px; }
-.entry { display: flex; align-items: center; }
-.fold { width: 22px; padding: 0; }
+.caption button, .entry button { width: 24px; height: 24px; padding: 0; border-radius: 6px; }
+.caption button { width: 26px; height: 26px; }
+.caption button:first-of-type { margin-left: auto; }
+.list { flex: 1; min-height: 0; overflow: auto; padding: 1px 6px 10px; scrollbar-width: thin; }
+.entry {
+  position: relative; isolation: isolate; display: flex; align-items: center; height: 26px;
+  margin: 1px 0; padding: 0 3px 0 calc(3px + var(--indent));
+}
+.entry::before {
+  content: ''; position: absolute; inset: -1px auto -1px 11px; width: var(--indent); pointer-events: none;
+  background: repeating-linear-gradient(to right, #c5d6ff38 0 1px, transparent 1px 11px);
+}
+/* 让高亮与拖放轮廓避开最靠右的层级线。 */
+.entry::after {
+  content: ''; position: absolute; inset: 0 0 0 calc(var(--indent) + min(4px, var(--indent)));
+  z-index: -1; border-radius: 6px; pointer-events: none;
+}
+.back:hover:enabled, .caption button:not(.create):hover:enabled, .entry:hover::after,
+.entry button:not(.item):hover:enabled { background: #ffffff13; }
+.entry.current::after { background: var(--accent); }
+.entry.dragging { opacity: .45; }
+.entry.inside::after, .caption.inside { background: #29437b; outline: 2px solid var(--warm); }
+.entry .fold { width: 16px; }
 .fold[aria-expanded=true] svg { transform: rotate(90deg); }
-.item { flex: 1; min-width: 0; justify-content: flex-start; height: 31px; padding: 0 6px; color: #e3ebfe; }
-.item:only-child { margin-left: 22px; }
-.item svg { flex: none; }
+.entry .item { flex: 1; min-width: 0; justify-content: flex-start; height: 100%; gap: 5px; }
+.item:first-child { margin-left: 16px; }
+.item svg, .fold, .quick { flex: none; color: var(--subtle); }
+.item strong { font-weight: 400; text-overflow: ellipsis; overflow: hidden; }
+.quick.add { color: var(--warm); background: #ffab7014; }
+.current, .current svg, .current strong { color: white; font-weight: 600; }
+.current .add { background: #ffffff25; }
+.entry .quick.add:hover:enabled { background: var(--warm); color: var(--nav); }
+.entry .quick.remove:hover:enabled { background: #a2322b; color: white; }
+.quick:hover svg { color: inherit; }
+.list p { text-align: center; color: var(--subtle); margin: 38px auto; }
 .destination { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .destination select { flex: 1; min-width: 0; padding: 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 form p { color: var(--muted); }
-.back:hover:enabled, .list button:hover:enabled { background: #ffffff10; }
-.list button[aria-pressed=true] { background: #2b4270; color: white; box-shadow: inset 3px 0 #80a6ff; }
-.list svg { color: #9fbaff; }
-.list strong, .list span { text-overflow: ellipsis; overflow: hidden; }
-.list strong { font-weight: 500; font-size: 13px; }
-.list span, .list p { grid-column: 2; color: #afbfdb; font-size: 12px; }
-.list p { text-align: center; }
 .workspace { flex: 1; }
 header { padding: 0 var(--gutter); }
 header > svg { color: var(--accent); }

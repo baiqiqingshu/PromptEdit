@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"prompttree/internal/store"
+	"prompttree/internal/windowctl"
 )
 
 func main() {
@@ -39,6 +40,31 @@ func run() error {
 	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 	if !utf8.Valid(data) || !json.Valid(data) || data[0] != '{' {
 		return fmt.Errorf("expected one UTF-8 JSON request object")
+	}
+
+	var q struct {
+		Op  string          `json:"op"`
+		ID  string          `json:"id"`
+		PID json.RawMessage `json:"pid"`
+	}
+	if err := json.Unmarshal(data, &q); err != nil {
+		return err
+	}
+	switch q.Op {
+	case "windows", "focus", "open", "refresh":
+		var pid uint32
+		if q.PID != nil && (json.Unmarshal(q.PID, &pid) != nil || pid == 0) {
+			return fmt.Errorf("pid 必须是正整数")
+		}
+		loc, err := store.ResolveLocation()
+		if err != nil {
+			return err
+		}
+		out, err := windowctl.Run(windowctl.Request{Op: q.Op, ID: q.ID, Dir: loc.Dir}, pid)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(out)
 	}
 
 	response, err := store.Run(string(data))

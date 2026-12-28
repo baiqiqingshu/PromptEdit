@@ -1,6 +1,6 @@
 ---
 name: prompttree
-description: 通过 PromptTree 本地 CLI 查询、编辑、移动和排序专题与提示词任务，管理标签与模板，预览拼接结果，保存或查看历史版本。
+description: 操作 PromptTree 内容和已打开的桌面窗口。查询、创建、编辑、移动专题与任务，管理标签、模板和版本；定位当前任务、切换窗口、打开指定任务或专题、刷新用户面板。用户要求“在 PromptTree 中修改、打开、切换、显示或刷新”时使用。
 ---
 
 # PromptTree 本地操作
@@ -44,7 +44,7 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 
 ## 请求与响应
 
-先 `list` 核对目标，重名时按父节点和 ID 区分。每次成功返回完整 `state`（`revision`、`nodes`、`templates`、`history`），部分操作另有顶层 `id` 或 `text`。ID 是字符串，时间为 RFC3339。写操作建议附上最近响应的 `state.revision` 作为请求顶层 `revision`；冲突时重新 `list`，核对变化再决定是否重试，不强行覆盖。
+先 `list` 核对目标，重名时按父节点和 ID 区分。数据操作成功返回完整 `state`（`revision`、`nodes`、`templates`、`history`），部分操作另有顶层 `id` 或 `text`。窗口命令单独返回窗口信息，不含 `state`。ID 是字符串，时间为 RFC3339。写操作建议附上最近响应的 `state.revision` 作为请求顶层 `revision`；冲突时重新 `list`，核对变化再决定是否重试，不强行覆盖。
 
 以下示例中的 ID 和版本号要替换为实际值。`deleteMany` 和 `deleteHistory` 必须传数字 `revision`，其他写请求示例省略了可选的 `revision`。
 
@@ -67,6 +67,37 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 | 保存版本 | `{"op":"snapshot","id":"任务ID"}` | 同一任务的相同原稿会刷新快照并置顶。仅在明确要求保存后清空正文时附加 `clear:true`。 |
 | 版本标签 | `{"op":"historyTags","id":"版本ID","tags":["可用"]}` | 传完整标签数组，清空用 `[]`。 |
 | 删除单条版本 | `{"op":"deleteHistory","id":"版本ID","revision":12}` | 先核对任务、版本 ID 和时间，向用户确认删除范围。不可撤销，不改变当前正文。冲突后重新查询，不自动重试。 |
+
+## 操作已打开的桌面窗口
+
+使用同工作区的 v0.7.0 或更新版桌面和 CLI。优先调用 `windows`，从 `windows` 数组读取 `pid`、当前节点 `id` 和页面 `page`，再用 `list` 关联标题、类型和路径。设置或模板页面可能仍保留后台选中的节点，不要直接将其当作用户正在编辑的任务。
+
+| 意图 | 请求示例 |
+| --- | --- |
+| 查看本工作区已打开的窗口 | `{"op":"windows"}` |
+| 恢复并激活窗口，不切换节点 | `{"op":"focus","pid":1234}` |
+| 切换到指定任务或专题并激活 | `{"op":"open","pid":1234,"id":"节点ID"}` |
+| 立即刷新面板，不主动切换节点 | `{"op":"refresh","pid":1234}` |
+
+仅有一个匹配窗口时可以省略 `pid`。多个窗口时根据用户指定的窗口或当前节点确定 PID；无法区分时先询问。不要复用过期 PID，不要模拟按键或直接改工作区文件。无匹配窗口时仍可使用数据操作，但不能声称已经展示或刷新。
+
+`open`、`focus`、`refresh` 成功时返回 `ok`、`pid`、`id` 和 `page`，用回执核对实际节点。`open` 和 `focus` 还会返回 `foreground`。若为 `false`，表示 Windows 没有将该进程置于前台；告知用户通过任务栏切换，不要把命令成功误报为已置前。
+
+修改内容后对目标窗口调用 `refresh`。如果还要向用户展示目标，则直接使用 `open`，它会先刷新。以下示例只在用户要求修改并展示时使用，替换示例 ID 与正文：
+
+```powershell
+$views = @( (Invoke-PromptTree @{ op='windows' }).windows )
+if ($views.Count -ne 1) { throw '请先确认目标窗口' }
+$windowId = $views[0].pid
+$targetId = '已核对的任务ID'
+$r = Invoke-PromptTree @{ op='list' }
+if (-not ($r.state.nodes | Where-Object { $_.id -eq $targetId -and $_.kind -eq 'task' })) { throw '未找到目标任务' }
+$r = Invoke-PromptTree @{ op='update'; id=$targetId; body='用户确认的新正文'; revision=$r.state.revision }
+$view = Invoke-PromptTree @{ op='open'; pid=$windowId; id=$targetId }
+$view
+```
+
+若数据已写入但窗口命令失败，分别说明结果，不要重复写入。遇到草稿冲突、未保存模板或弹窗时让用户先处理；超时后先用 `windows` 核对实际页面。不要强制丢弃草稿或关闭窗口。
 
 ## 删除前确认与批量删除
 

@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { ArrowLeft, ArrowRightLeft, Database, Folder, FolderOpen, HardDrive, Info, Lock, Usb } from 'lucide-vue-next'
 import FontPicker from './FontPicker.vue'
+import TaskShortcuts from './TaskShortcuts.vue'
 
 const emit = defineEmits(['close'])
 const font = defineModel('font', { type: String, required: true })
@@ -75,7 +76,7 @@ function apply() {
   <main class="settings">
     <header>
       <button :disabled="busy" @click="emit('close')"><ArrowLeft :size="16" />返回</button>
-      <h1>字体与存储设置</h1>
+      <h1>字体、快捷键与存储设置</h1>
     </header>
     <div class="scroll">
       <section>
@@ -89,6 +90,7 @@ function apply() {
         </div>
         <p>正文支持 10–36 px 的整数，默认 13 px。导航和工具栏会在紧凑范围内调整。</p>
       </section>
+      <TaskShortcuts />
       <template v-if="info">
         <section>
           <div class="row">

@@ -75,13 +75,16 @@ const rows = computed(() => {
   return result
 })
 const tree = ref(null)
-watch(() => [selected.value?.id, selected.value?.parentId], async ([id, parent], previous) => {
-  if (!id || (previous && id === previous[0] && parent === previous[1])) return
-  if (matches.value && !matches.value.has(id)) reset()
-  for (const p of ancestors(selected.value)) hiddenBranches.value.delete(p.id)
+async function revealCurrent() {
+  const node = selected.value
+  if (!node) return
+  if (matches.value && !matches.value.has(node.id)) reset()
+  for (const p of ancestors(node)) hiddenBranches.value.delete(p.id)
   await nextTick()
   tree.value?.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
-}, { immediate: true })
+}
+watch([() => selected.value?.id, () => selected.value?.parentId], revealCurrent, { immediate: true })
+defineExpose({ revealCurrent })
 
 const popup = ref('')
 const targetId = ref('')
@@ -414,7 +417,7 @@ async function submit() {
     </div>
     <footer>
       <button title="模板管理" aria-label="模板管理" @click="$emit('templates')"><LayoutTemplate :size="18" /><span class="fade">模板管理</span></button>
-      <button title="字体与存储设置" aria-label="字体与存储设置" @click="$emit('storage')"><Database :size="18" /><span class="fade">字体与存储设置</span></button>
+      <button title="字体、快捷键与存储" aria-label="字体、快捷键与存储" @click="$emit('storage')"><Database :size="18" /><span class="fade">字体、快捷键与存储</span></button>
     </footer>
     <Teleport to="body">
       <div v-if="popup === 'node' && target" class="popover node-menu" data-side-popup :style="position">
@@ -489,7 +492,7 @@ header { flex: 0 0 var(--bar-height); padding: 0 15px; justify-content: end; }
 .browser { display: flex; flex-direction: column; width: 264px; flex: 1; min-height: 0; }
 button { border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; justify-content: center; gap: 8px; padding: 0; border-radius: 6px; }
 button:disabled { opacity: .45; cursor: not-allowed; }
-button:enabled:hover, .row:hover { background: var(--hover, var(--soft)); }
+button:enabled:hover, .row:hover::after { background: var(--hover, var(--soft)); }
 svg { flex-shrink: 0; }
 .tools { margin: 2px 10px 0; position: relative; gap: 5px; color: var(--subtle); }
 .search, .filter { background: #ffffff0a; border: 1px solid #ffffff26; border-radius: 8px; height: 29px; }
@@ -509,20 +512,26 @@ strong { flex: 1; font-size: 12px; letter-spacing: .6px; }
 .batch .warning { color: var(--warm); font-size: 12px; }
 .batch button { color: #ffacac; background: #ff62621a; padding: 7px; gap: 5px; }
 .row input { width: 15px; height: 15px; margin: 0 8px 0 0; accent-color: var(--accent); color-scheme: dark; cursor: pointer; }
-.add, .confirm, .row.current { color: white; background: var(--accent); }
+.add, .confirm { color: white; background: var(--accent); }
 .add:enabled:hover, .confirm:enabled:hover { background: #406bef; }
 nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; scrollbar-width: thin; }
-.row { position: relative; height: 26px; border-radius: 6px; margin: 1px 0; padding: 0 3px 0 calc(3px + var(--indent)); }
+.row { position: relative; isolation: isolate; height: 26px; border-radius: 6px; margin: 1px 0; padding: 0 3px 0 calc(3px + var(--indent)); }
 .row::before {
   content: ''; position: absolute; left: 11px; top: -1px; bottom: -1px; width: var(--indent);
   background: repeating-linear-gradient(to right, #c5d6ff38 0 1px, transparent 1px 11px);
   pointer-events: none;
 }
+/* 高亮从层级线右侧开始，整行仍可接收拖放。 */
+.row::after {
+  content: ''; position: absolute; inset: 0 0 0 calc(var(--indent) + min(4px, var(--indent))); z-index: -1;
+  border-radius: inherit; pointer-events: none;
+}
+.row.current::after { background: var(--accent); }
 .row.dragging { opacity: .45; }
 .row.before { box-shadow: 0 -2px var(--warm); }
 .row.after { box-shadow: 0 2px var(--warm); }
-.row.inside, .section.inside { background: #29437b; outline: 2px solid var(--warm); border-radius: 8px; }
-.current { font-weight: 600; }
+.row.inside::after, .section.inside { background: #29437b; outline: 2px solid var(--warm); border-radius: 8px; }
+.current { color: white; font-weight: 600; }
 .arrow { width: 16px; height: 24px; flex-shrink: 0; color: var(--subtle); }
 .open { transform: rotate(90deg); }
 .node { justify-content: start; flex: 1; min-width: 0; height: 100%; gap: 5px; }
