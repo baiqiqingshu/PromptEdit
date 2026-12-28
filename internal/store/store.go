@@ -22,18 +22,22 @@ type Node struct {
 }
 
 type Template struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	Kind     string `json:"kind"`
+	ParentID string `json:"parentId"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
 }
 
 type History struct {
-	ID        string `json:"id"`
-	NodeID    string `json:"nodeId"`
-	Title     string `json:"title"`
-	Body      string `json:"body"`
-	Text      string `json:"text"`
-	CreatedAt string `json:"createdAt"`
+	ID        string   `json:"id"`
+	NodeID    string   `json:"nodeId"`
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	Text      string   `json:"text"`
+	CreatedAt string   `json:"createdAt"`
+	UpdatedAt string   `json:"updatedAt"`
+	Tags      []string `json:"tags"`
 }
 
 type State struct {
@@ -44,6 +48,7 @@ type State struct {
 }
 
 type request struct {
+	Clear       bool     `json:"clear"`
 	Op          string   `json:"op"`
 	Revision    *uint64  `json:"revision"`
 	ID          string   `json:"id"`
@@ -139,21 +144,75 @@ func (s *State) move(from int, q request) error {
 	return nil
 }
 
+var textNormalizer = strings.NewReplacer(
+	"\r\n", "\n", "\r", "\n",
+	"\u00a0", " ", "&nbsp;", " ", "&NonBreakingSpace;", " ", "&#160;", " ",
+	"&#xA0;", " ", "&#xa0;", " ", "&#XA0;", " ", "&#Xa0;", " ",
+)
+
+func cleanText(text string) string {
+	return strings.TrimSpace(textNormalizer.Replace(text))
+}
+
+func (s *State) templateBody(id string) (string, error) {
+	i := s.templateIndex(id)
+	if i < 0 {
+		return "", fmt.Errorf("模板不存在：%s", id)
+	}
+	if s.Templates[i].Kind == "folder" {
+		return "", fmt.Errorf("不能引用模板目录：%s", id)
+	}
+	return s.Templates[i].Body, nil
+}
+
 func (s *State) compose(n Node) (string, error) {
 	parts := make([]string, 0, len(n.TemplateIDs)+1)
 	for _, id := range n.TemplateIDs {
-		i := s.templateIndex(id)
-		if i < 0 {
-			return "", fmt.Errorf("模板不存在：%s", id)
+		body, err := s.templateBody(id)
+		if err != nil {
+			return "", err
 		}
-		if body := s.Templates[i].Body; strings.TrimSpace(body) != "" {
-			parts = append(parts, strings.Trim(body, "\r\n"))
+		if body = cleanText(body); body != "" {
+			parts = append(parts, body)
 		}
 	}
-	if strings.TrimSpace(n.Body) != "" {
-		parts = append(parts, n.Body)
+	if body := cleanText(n.Body); body != "" {
+		parts = append(parts, body)
 	}
 	return strings.Join(parts, "\n\n"), nil
+}
+
+func (s *State) snapshot(n *Node, clear bool, out *response) error {
+	at := now()
+	h := History{NodeID: n.ID, Title: n.Title, Body: cleanText(n.Body), Text: *out.Text, CreatedAt: at, UpdatedAt: at, Tags: []string{}}
+	s.History = slices.DeleteFunc(s.History, func(old History) bool {
+		if old.NodeID != n.ID || cleanText(old.Body) != h.Body {
+			return false
+		}
+		// 旧工作区可能有多条相同原稿，沿用最新记录并合并标签。
+		if h.ID == "" {
+			h.ID, h.CreatedAt = old.ID, old.CreatedAt
+		}
+		for _, tag := range old.Tags {
+			if !slices.Contains(h.Tags, tag) {
+				h.Tags = append(h.Tags, tag)
+			}
+		}
+		return true
+	})
+	if h.ID == "" {
+		id, err := newID()
+		if err != nil {
+			return err
+		}
+		h.ID = id
+	}
+	s.History = slices.Insert(s.History, 0, h)
+	out.ID = h.ID
+	if clear {
+		n.Body, n.UpdatedAt = "", at
+	}
+	return nil
 }
 
 func (s *State) deleteNodes(q request) error {
@@ -230,6 +289,17 @@ func (s *State) apply(q request, out *response) error {
 		return nil
 	case "template", "deleteTemplate":
 		return s.editTemplate(q, out)
+	case "historyTags":
+		if q.Tags == nil {
+			return errors.New("需要 tags，清空标签请传空数组")
+		}
+		for i := range s.History {
+			if s.History[i].ID == q.ID {
+				s.History[i].Tags = q.Tags
+				return nil
+			}
+		}
+		return errors.New("历史记录不存在")
 	case "delete", "deleteMany":
 		return s.deleteNodes(q)
 	case "update", "move", "preview", "snapshot":
@@ -269,8 +339,8 @@ func (s *State) apply(q request, out *response) error {
 			}
 			if q.TemplateIDs != nil {
 				for _, id := range q.TemplateIDs {
-					if s.templateIndex(id) < 0 {
-						return fmt.Errorf("模板不存在：%s", id)
+					if _, err := s.templateBody(id); err != nil {
+						return err
 					}
 				}
 				n.TemplateIDs = q.TemplateIDs
@@ -283,12 +353,7 @@ func (s *State) apply(q request, out *response) error {
 			}
 			out.Text = &text
 			if q.Op == "snapshot" {
-				id, err := newID()
-				if err != nil {
-					return err
-				}
-				h := History{ID: id, NodeID: n.ID, Title: n.Title, Body: n.Body, Text: text, CreatedAt: now()}
-				s.History = append([]History{h}, s.History...)
+				return s.snapshot(n, q.Clear, out)
 			}
 		}
 		return nil
@@ -303,6 +368,11 @@ func (s *State) editTemplate(q request, out *response) error {
 		return errors.New("模板不存在")
 	}
 	if q.Op == "deleteTemplate" {
+		for _, t := range s.Templates {
+			if t.ParentID == q.ID {
+				return errors.New("不能删除非空模板目录")
+			}
+		}
 		s.Templates = append(s.Templates[:i], s.Templates[i+1:]...)
 		for j := range s.Nodes {
 			n := &s.Nodes[j]
@@ -319,16 +389,49 @@ func (s *State) editTemplate(q request, out *response) error {
 		}
 		return nil
 	}
-	if q.Title == nil || q.Body == nil {
-		return errors.New("需要模板标题和正文")
+	if q.Kind != "" && q.Kind != "folder" && q.Kind != "template" {
+		return errors.New("模板类型必须为 folder 或 template")
 	}
-	t := Template{ID: q.ID, Title: *q.Title, Body: *q.Body}
+	var t Template
 	if i < 0 {
+		if q.Title == nil || (q.Kind != "folder" && q.Body == nil) {
+			return errors.New("需要标题，普通模板还需正文")
+		}
 		id, err := newID()
 		if err != nil {
 			return err
 		}
 		t.ID = id
+		if q.Kind == "folder" {
+			t.Kind = "folder"
+		}
+	} else {
+		t = s.Templates[i]
+		if q.Kind != "" && (q.Kind == "folder") != (t.Kind == "folder") {
+			return errors.New("不能更改模板类型")
+		}
+	}
+	if q.Title != nil {
+		t.Title = *q.Title
+	}
+	if q.Body != nil && t.Kind != "folder" {
+		t.Body = *q.Body
+	}
+	if q.ParentID != nil {
+		t.ParentID = *q.ParentID
+	}
+	parent := t.ParentID
+	for depth := 0; parent != ""; depth++ {
+		if parent == t.ID || depth >= len(s.Templates) {
+			return errors.New("不能将模板目录移入自身或其子目录")
+		}
+		j := s.templateIndex(parent)
+		if j < 0 || s.Templates[j].Kind != "folder" {
+			return errors.New("父级必须是已存在的模板目录")
+		}
+		parent = s.Templates[j].ParentID
+	}
+	if i < 0 {
 		s.Templates = append(s.Templates, t)
 	} else {
 		s.Templates[i] = t
@@ -339,23 +442,23 @@ func (s *State) editTemplate(q request, out *response) error {
 
 func example() State {
 	at := now()
-	source := Template{ID: "source", Title: "数据可追溯", Body: "注明数据来源、频率和可用日期。缺失数据请明确标注，不要编造数值。"}
-	bias := Template{ID: "bias", Title: "回测约束", Body: "只使用决策时已公开的信息，计入手续费和滑点，并单独报告样本外表现。"}
-	old := "设计一个按月调仓的动量策略，说明选股规则。"
+	ui := Template{ID: "ui", ParentID: "frontend", Title: "响应式布局", Body: "使用语义化 HTML 和 CSS，确保手机和桌面浏览器都能正常显示。"}
+	a11y := Template{ID: "a11y", ParentID: "frontend", Title: "无障碍交互", Body: "确保所有操作都能用键盘完成，焦点清晰可见，并为表单控件提供标签。"}
+	old := "开发一个待办清单页面，支持添加任务和标记完成。"
 	return State{
 		Nodes: []Node{
-			{ID: "research", Kind: "topic", Title: "量化研究示例", Body: "从因子假设到回测复核。可编辑任务正文，调整约束顺序，再预览完整提示词。", Tags: []string{}, TemplateIDs: []string{}, UpdatedAt: at},
-			{ID: "momentum", ParentID: "research", Kind: "task", Title: "验证动量因子", Body: "按过去 12 个月剔除最近 1 个月的收益率排序，每月等权买入前 10%。请列出所需字段、调仓步骤和基准，并解释如何检验结果是否稳健。", Tags: []string{"因子", "动量"}, TemplateIDs: []string{"source", "bias"}, UpdatedAt: at},
-			{ID: "cost", ParentID: "research", Kind: "task", Title: "交易成本敏感性", Body: "比较单边成本为 5、10、20 个基点时的年化收益和最大回撤。若没有成交明细，请给出计算步骤和空表。", Tags: []string{"回测"}, TemplateIDs: []string{"bias"}, UpdatedAt: at},
+			{ID: "web", Kind: "topic", Title: "Web 开发示例", Body: "开发一个待办清单应用。试着编辑任务正文，调整模板顺序，再预览完整提示词。", Tags: []string{}, TemplateIDs: []string{}, UpdatedAt: at},
+			{ID: "todo", ParentID: "web", Kind: "task", Title: "搭建待办清单页面", Body: old + "用 localStorage 保存任务，刷新后恢复列表。没有任务时显示添加引导。", Tags: []string{"前端", "页面"}, TemplateIDs: []string{"ui", "a11y"}, UpdatedAt: at},
+			{ID: "filter", ParentID: "web", Kind: "task", Title: "增加状态筛选", Body: "在列表顶部增加全部、待办、已完成三个筛选项，显示各自的任务数量。切换筛选时保留输入框中的草稿。", Tags: []string{"交互"}, TemplateIDs: []string{"a11y"}, UpdatedAt: at},
 		},
 		Templates: []Template{
-			source, bias,
+			{ID: "frontend", Kind: "folder", Title: "前端开发"}, ui, a11y,
 			{ID: "auto-release", Title: "自动发布", Body: "完成后自动提交代码、推送、并发布。"},
 			{ID: "agent-limit", Title: "子代理限制", Body: "不要使用 Orca 创建子代理。"},
 			{ID: "prototype", Title: "快速原型", Body: "尽可能快速开发出原型，不需要测试代码，后续迭代即可。"},
 		},
 		History: []History{
-			{ID: "draft", NodeID: "momentum", Title: "动量策略初稿", Body: old, Text: source.Body + "\n\n" + old, CreatedAt: at},
+			{ID: "draft", NodeID: "todo", Title: "待办清单初稿", Body: old, Text: ui.Body + "\n\n" + old, CreatedAt: at, UpdatedAt: at, Tags: []string{"初稿"}},
 		},
 	}
 }

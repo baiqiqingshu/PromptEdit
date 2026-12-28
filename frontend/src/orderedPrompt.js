@@ -1,16 +1,63 @@
-function hasOrderedList(node) {
-  return node.type === 'orderedList' || node.content?.some(hasOrderedList)
+// Match Go cleanText, including strings.TrimSpace's Unicode whitespace set.
+export function cleanClipboard(text) {
+  return text.replace(/\r\n?/g, '\n')
+    .replace(/\u00a0|&(?:nbsp|NonBreakingSpace|#160|#[xX][aA]0);/g, ' ')
+    .replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
 }
 
-export function parseOrderedPrompt(markdown, text) {
-  const lines = text.split(/\r\n?|\n/)
+function hasList(node) {
+  return node.type === 'orderedList' || node.type === 'bulletList' || node.content?.some(hasList)
+}
+
+// Only remove old paragraph placeholders, never entities inside prose or code.
+export function normalizePrompt(text) {
+  let fence = ''
+  return text.split(/(\r\n?|\n)/).map(line => {
+    if (fence) {
+      if (line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)?.[1].startsWith(fence)) fence = ''
+    } else {
+      fence = line.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? ''
+      if (/^[ \t]*(?:&nbsp;|\u00a0)[ \t]*$/i.test(line)) return ''
+    }
+    return line
+  }).join('')
+}
+
+export function parseOrderedPrompt(markdown, text, force = false) {
+  if (!force && !/^ {0,3}(?:(?:\d+[.)]|[-+*])[ \t]+|`{3,}|~{3,})/m.test(text)) return null
+  const content = []
   const source = []
+  const lines = text.split(/\r\n?|\n/)
+  let br = '\uE000'
+  while (text.includes(br)) br += '\uE001'
+  let folded = false
+
+  function restoreBreaks(node) {
+    if (!node.content) return
+    node.content = node.content.flatMap(child => {
+      if (!child.text?.includes(br)) {
+        restoreBreaks(child)
+        return [child]
+      }
+      const parts = []
+      child.text.split(br).forEach((part, i) => {
+        if (i) parts.push({ type: 'hardBreak' })
+        if (part) parts.push({ ...child, text: part })
+      })
+      return parts
+    })
+  }
+  function flush() {
+    if (!source.length) return
+    content.push(...markdown.parse(source.join('\n')).content)
+    source.length = 0
+  }
   let fence = ''
   let hasFence = false
-  let inList = false
-  let found = false
+  let listKind = ''
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]
     if (fence) {
       source.push(line)
       const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)
@@ -18,24 +65,53 @@ export function parseOrderedPrompt(markdown, text) {
       continue
     }
 
+    // An empty source line occupies exactly one visual row. Don't feed
+    // separator runs to Markdown's implicit empty-paragraph parser.
+    if (!line.trim()) {
+      flush()
+      content.push({ type: 'paragraph' })
+      listKind = ''
+      continue
+    }
     fence = line.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? ''
     if (fence) hasFence = true
-    const item = /^ {0,3}\d+[.)][ \t]+/.test(line)
+    // Tiptap strips one space too few from numbered continuations. Fold
+    // only prose into its item, leaving nested markers to the list parser.
+    const marker = line.match(/^ *(?:\d+[.)]|[-+*]) /)?.[0]
+    if (marker && (listKind || /^ {0,3}\S/.test(line))) {
+      const indent = ' '.repeat(marker.length)
+      let next = i + 1
+      while (next < lines.length) {
+        const row = lines[next]
+        if (!row.trim()) {
+          next++
+          continue
+        }
+        if (!row.startsWith(indent) || /^\s*(?:(?:\d+[.)]|[-+*])\s|`{3,}|~{3,}|> |#{1,6} )/.test(row)) break
+        line += br.repeat(next - i) + row.slice(indent.length)
+        folded = true
+        i = next++
+      }
+    }
+    const item = line.match(/^ {0,3}(\d+[.)]|[-+*])[ \t]+/)
     // Marked won't interrupt prose for "2.", and Tiptap otherwise treats
     // unindented prose after an item as a lazy continuation of that item.
     if (item) {
-      if (!inList && source.at(-1)?.trim()) source.push('')
-      found = true
-      inList = true
-    } else if (inList && (fence || /^\S/.test(line))) {
-      if (source.at(-1)?.trim()) source.push('')
-      inList = false
+      const kind = item[1].length === 1 ? 'bullet' : 'ordered'
+      if (!listKind || (/^\S/.test(line) && listKind !== kind)) {
+        flush()
+        listKind = kind
+      }
+    } else if (listKind && (fence || /^\S/.test(line))) {
+      flush()
+      listKind = ''
     }
     // Leave indented children (including tabs) to Tiptap's list tokenizer.
     source.push(line)
   }
 
-  if (!found) return hasFence ? markdown.parse(text) : null
-  const doc = markdown.parse(source.join('\n'))
-  return hasFence || hasOrderedList(doc) ? doc : null
+  flush()
+  const doc = { type: 'doc', content }
+  if (folded) restoreBreaks(doc)
+  return force || hasFence || hasList(doc) ? doc : null
 }

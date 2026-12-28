@@ -9,9 +9,10 @@ import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
 import ImageLinks from './ImageLinks.vue'
 import { pasteImages } from './imagePaste.js'
+import { cleanClipboard as clean } from './orderedPrompt.js'
 
 defineEmits(['templates'])
-const { state, selected, select, patch, run, notify } = inject('workspace')
+const { state, selected, select, patch, run, flush, notify } = inject('workspace')
 const id = selected.value.id
 const root = ref(null)
 const body = ref(null)
@@ -32,6 +33,9 @@ const drawer = ref(false)
 const collapsed = ref(false)
 const panelVisible = computed(() => narrow.value ? drawer.value : !collapsed.value)
 const historyOpen = ref(false)
+const confirmation = ref(null)
+const pending = ref(null)
+const clearing = ref(false)
 const preview = ref(null)
 const previewDialog = ref(null)
 const busy = ref(false)
@@ -101,6 +105,7 @@ function focusBody() {
 }
 
 function setSource(enabled) {
+  historyOpen.value = false
   source.value = enabled
   try {
     localStorage.setItem(modeKey, enabled ? 'source' : 'visual')
@@ -117,8 +122,22 @@ function blockTreeDrop(event) {
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
 }
 
+function insertTemplate(text) {
+  if (!current() || !text || clearing.value || confirmation.value.open || preview.value !== null) return
+  drawer.value = false
+  historyOpen.value = false
+  nextTick(() => {
+    if (!current()) return
+    if (!source.value) return rich.value?.insertText(text)
+    const field = body.value
+    field.focus()
+    field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end')
+    patch({ body: field.value })
+  })
+}
+
 function insertPaths(paths) {
-  if (!current() || !paths?.length || historyOpen.value || preview.value !== null) return
+  if (!current() || !paths?.length || clearing.value || historyOpen.value || preview.value !== null || confirmation.value.open) return
   if (!source.value) return rich.value?.insertPaths(paths)
   // Mutate the live textarea before patching so saving never resets its selection.
   const field = body.value
@@ -176,36 +195,101 @@ onMounted(() => {
     if (!narrow.value) drawer.value = false
   })
   observer.observe(root.value)
+  window.addEventListener('keydown', shortcut, true)
   window.runtime?.OnFileDrop?.((_x, _y, paths) => insertPaths(paths), true)
 })
 onBeforeUnmount(() => {
   resetCopy()
+  window.removeEventListener('keydown', shortcut, true)
   observer?.disconnect()
   window.runtime?.OnFileDropOff?.()
 })
 
-async function action(type) {
+function shortcut(event) {
+  if (!current() || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      !(event.ctrlKey || event.metaKey) || event.altKey || root.value.closest('[inert]') ||
+      document.querySelector('dialog[open], [aria-modal="true"]') ||
+      (event.target !== document.body && !root.value.contains(event.target)) ||
+      event.target.closest?.('.templates, .tags input')) return
+  const key = event.key.toLowerCase()
+  const copy = key === 'c' && event.shiftKey
+  if (!copy && (key !== 's' || event.shiftKey)) return
+  event.preventDefault()
+  event.stopPropagation()
+  // History can leave focus on the mode button or body, outside the timeline.
+  if (!historyOpen.value && !event.repeat) action(copy ? 'copy' : 'save')
+}
+
+async function writeClipboard(text) {
+  const value = /^Win/i.test(navigator.platform) ? text.replace(/\n/g, '\r\n') : text
+  if (window.runtime?.ClipboardSetText) {
+    if (!await window.runtime.ClipboardSetText(value)) throw new Error()
+  } else await navigator.clipboard.writeText(value)
+}
+
+async function copyOriginal(body) {
+  const text = clean(body)
+  if (!text) return notify('正文原稿为空')
+  try {
+    await writeClipboard(text)
+    notify('已复制正文原稿')
+  } catch {
+    notify('复制失败，请选中原稿手动复制')
+  }
+}
+
+async function confirmChange(item = null) {
+  if (busy.value || !current() || (!item && !clean(bodyModel.value))) return
+  const before = bodyModel.value
+  busy.value = true
+  try {
+    await flush()
+    if (!current() || before !== bodyModel.value) return
+    pending.value = { item, before, revision: state.value.revision }
+    confirmation.value.showModal()
+  } catch {
+    // Workspace reports flush errors.
+  } finally {
+    busy.value = false
+  }
+}
+
+function acceptChange() {
+  const { item, before, revision } = pending.value
+  confirmation.value.close()
+  if (!current() || before !== bodyModel.value || revision !== state.value.revision) {
+    return notify('工作区已变化，请重新确认')
+  }
+  if (!item) return action('clear', revision)
+  patch({ body: item.body })
+  setSource(source.value)
+  notify('已应用正文原稿')
+}
+
+async function action(type, revision) {
   if (busy.value || !current()) return
   if (type === 'copy') resetCopy()
+  clearing.value = type === 'clear'
   busy.value = true
   try {
     const op = type === 'preview' ? 'preview' : 'snapshot'
-    const result = await run({ op, id })
-    // Preserve every newline, including the blank line between composed sections.
-    const text = result.text.replace(/\r\n?/g, '\n')
+    const result = await run(type === 'clear' ? { op, id, clear: true } : { op, id }, revision)
+    if (type === 'clear') {
+      clearing.value = false
+      if (current()) setSource(source.value)
+      return notify('已保存版本并清空正文')
+    }
+    if (type === 'save') return notify('已保存版本')
+    const text = clean(result.text || '')
     if (type === 'preview') {
       if (current()) {
         preview.value = text
         previewDialog.value.showModal()
       }
-    } else if (type === 'save') {
-      notify('已保存版本')
     } else {
+      if (!text) return notify('已保存版本，拼接内容为空，未复制')
       try {
-        const clipboardText = /^Win/i.test(navigator.platform) ? text.replace(/\n/g, '\r\n') : text
-        if (window.runtime?.ClipboardSetText) {
-          if (!await window.runtime.ClipboardSetText(clipboardText)) throw new Error()
-        } else await navigator.clipboard.writeText(clipboardText)
+        await writeClipboard(text)
         previewDialog.value?.close()
         if (current()) {
           copied.value = true
@@ -219,6 +303,7 @@ async function action(type) {
   } catch {
     // Workspace reports request errors.
   } finally {
+    clearing.value = false
     busy.value = false
   }
 }
@@ -236,18 +321,19 @@ async function action(type) {
         <strong aria-current="page"><FileText :size="16" /><span>{{ titleModel || '未命名任务' }}</span></strong>
       </nav>
       <div class="actions">
-        <button title="版本历史" @click="historyOpen = true"><History />历史</button>
-        <button title="保存版本" :disabled="busy" @click="action('save')"><BookmarkPlus />存版本</button>
+        <button class="clear" :disabled="busy || !clean(bodyModel)" @click="confirmChange()">保存并清空</button>
+        <button title="快速存版本 (Ctrl+S)" :disabled="busy" @click="action('save')"><BookmarkPlus />存版本 <small>Ctrl+S</small></button>
         <button class="outline" :disabled="busy" @click="action('preview')"><Eye />预览</button>
-        <button class="primary copy" :class="{ done: copied }" title="复制拼接内容并保存版本"
+        <button class="primary copy" :class="{ done: copied }" title="复制拼接内容并保存版本 (Ctrl+Shift+C)"
           :aria-label="copied ? '已复制' : '复制'" :aria-disabled="busy" @click="action('copy')">
           <span class="roll" aria-hidden="true"><span><Copy /></span><span><Check :stroke-width="2.8" /></span></span>
           <span class="roll" aria-hidden="true"><span>复制</span><span>已复制</span></span>
+          <small>Ctrl+Shift+C</small>
         </button>
       </div>
     </header>
     <div class="work">
-      <section class="draft" @dragover.capture="blockTreeDrop" @drop.capture="blockTreeDrop">
+      <section class="draft" :inert="clearing" @dragover.capture="blockTreeDrop" @drop.capture="blockTreeDrop">
         <input v-model="titleModel" class="title" placeholder="未命名任务" aria-label="任务标题"
           @keydown.enter="!$event.isComposing && focusBody()" />
         <div class="metadata">
@@ -263,20 +349,22 @@ async function action(type) {
           </div>
           <div class="tools">
             <div class="mode" role="group" aria-label="正文编辑模式">
-              <button :aria-pressed="!source" @click="setSource(false)">可视</button>
-              <button :aria-pressed="source" @click="setSource(true)">源码</button>
+              <button :aria-pressed="!historyOpen && !source" @click="setSource(false)">可视</button>
+              <button :aria-pressed="!historyOpen && source" @click="setSource(true)">源码</button>
+              <button :aria-pressed="historyOpen" @click="historyOpen = !historyOpen"><History />历史</button>
             </div>
-            <button title="在光标处插入本地文件路径" :disabled="picking" @click="pickFiles"><Paperclip />插入附件</button>
+            <button title="在光标处插入本地文件路径" :disabled="picking || historyOpen" @click="pickFiles"><Paperclip />插入附件</button>
             <button class="panel-toggle" :aria-expanded="panelVisible" @click="togglePanel">
               <Layers />模板 {{ selected.templateIds.length }}
             </button>
           </div>
         </div>
-        <RichBody v-if="!source" task v-model="bodyModel" ref="rich" @paste.capture="pasteBody" />
-        <textarea v-else ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
+        <HistoryDialog v-if="historyOpen" @close="setSource(source)" @apply="confirmChange" @copy="copyOriginal" />
+        <RichBody v-if="!source" v-show="!historyOpen" task v-model="bodyModel" ref="rich" @paste.capture="pasteBody" />
+        <textarea v-else v-show="!historyOpen" ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
           @paste.capture="pasteBody"
           placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
-        <ImageLinks v-if="source" :text="bodyModel" />
+        <ImageLinks v-if="source && !historyOpen" :text="bodyModel" />
         <footer>
           <span>{{ selected.body.length.toLocaleString() }} 字符</span>
           <span v-if="updated" class="time">更新于 {{ updated }}</span>
@@ -286,10 +374,18 @@ async function action(type) {
       <div v-if="narrow && drawer" class="shade" @click="drawer = false" />
       <div v-if="panelVisible" class="templates" :class="{ floating: narrow }">
         <button v-if="narrow" class="close" @click="drawer = false"><X />收起模板</button>
-        <TemplatePanel @manage="drawer = false; $emit('templates')" />
+        <TemplatePanel @insert="insertTemplate" @manage="drawer = false; $emit('templates')" />
       </div>
     </div>
-    <HistoryDialog v-if="historyOpen" @close="historyOpen = false" />
+    <dialog ref="confirmation" class="confirm" aria-labelledby="change-title">
+      <strong id="change-title">{{ pending?.item ? '应用正文原稿？' : '保存版本并清空正文？' }}</strong>
+      <p v-if="pending?.item">将用「{{ pending.item.title || '未命名任务' }}」的历史原稿覆盖当前任务正文。需要保留当前内容时，请先存版本。</p>
+      <p v-else>保存当前版本后，将清空本任务正文。可在历史中重新应用原稿。</p>
+      <div class="actions">
+        <button autofocus @click="confirmation.close()">取消</button>
+        <button class="primary" @click="acceptChange">{{ pending?.item ? '确认覆盖' : '保存并清空' }}</button>
+      </div>
+    </dialog>
     <dialog ref="previewDialog" aria-label="拼接预览" @close="preview = null">
       <div v-if="preview !== null" class="preview">
         <header class="commands">
@@ -327,7 +423,15 @@ async function action(type) {
 .path strong svg { color: var(--accent); }
 .path button span, .path strong span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kind { color: var(--muted); font-size: 13px; font-weight: 500; }
-.actions { flex: none; margin-left: auto; gap: 10px; }
+.actions { flex: none; margin-left: auto; gap: 10px; flex-wrap: wrap; max-width: 100%; }
+.actions small { opacity: .8; }
+.actions .clear { color: #b44924; }
+.confirm { width: min(400px, 90vw); padding: 24px; background: var(--paper); }
+.confirm p { line-height: 1.7; overflow-wrap: anywhere; }
+.confirm .actions { justify-content: flex-end; }
+@container (max-width: 790px) {
+  .actions small { display: none; }
+}
 button {
   border: 1px solid transparent; background: transparent; padding: 0 11px; height: 36px;
   border-radius: 9px; color: inherit; cursor: pointer; font: inherit; font-size: 13px;

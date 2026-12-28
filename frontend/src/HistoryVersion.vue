@@ -1,0 +1,129 @@
+<script setup>
+import { computed, inject, ref, watch } from 'vue'
+import { Copy, RotateCcw, Tag } from 'lucide-vue-next'
+import { diffLines } from 'diff'
+
+const props = defineProps({ item: Object, child: Boolean })
+const emit = defineEmits(['copy', 'apply'])
+const { state, run, notify } = inject('workspace')
+const mode = ref('body')
+const tabs = { body: '正文原稿', text: '拼接快照', diff: '对比当前' }
+const editing = ref(false)
+const saving = ref(false)
+const draft = ref('')
+let original
+
+function editTags() {
+  original = (props.item.tags || []).join('，')
+  draft.value = original
+  editing.value = true
+}
+
+async function saveTags() {
+  if (saving.value) return
+  if (original !== (props.item.tags || []).join('，')) return notify('标签已变化，请取消后重新编辑')
+  const tags = [...new Set(draft.value.split(/[,，、\n]/).map(tag => tag.trim()).filter(Boolean))]
+  saving.value = true
+  try {
+    await run({ op: 'historyTags', id: props.item.id, tags }, state.value.revision)
+    editing.value = false
+  } catch {
+    // Keep the draft for retry; the workspace reports the error.
+  } finally {
+    saving.value = false
+  }
+}
+
+const target = ref(null)
+const failed = ref(false)
+async function compare() {
+  target.value = null
+  failed.value = false
+  try {
+    const result = await run({ op: 'preview', id: props.item.nodeId })
+    target.value = result.text || ''
+  } catch {
+    failed.value = true
+  }
+}
+watch(mode, value => {
+  if (value === 'diff') compare()
+})
+const changes = computed(() => {
+  const oldText = props.item.text || ''
+  const newText = target.value
+  return diffLines(oldText, newText, { maxEditLength: 1500, timeout: 300 }) ||
+    [{ removed: true, value: oldText }, { added: true, value: newText }]
+})
+const format = date => new Date(date).toLocaleString('zh-CN', { hour12: false })
+const timestamp = computed(() => props.item.updatedAt || props.item.createdAt)
+</script>
+
+<template>
+  <article>
+    <div class="row">
+      <time :datetime="timestamp">{{ format(timestamp) }}</time>
+      <small v-if="timestamp !== item.createdAt">创建于 {{ format(item.createdAt) }}</small>
+      <span v-if="child">子任务</span><strong>{{ item.title || '未命名任务' }}</strong>
+    </div>
+    <div class="row">
+      <span v-for="tag in item.tags" :key="tag" class="tag">{{ tag }}</span>
+      <button v-if="!editing" @click="editTags"><Tag :size="13" />打标签</button>
+      <form v-else class="row" @submit.prevent="saveTags" @keydown.esc.stop="editing = false">
+        <input v-model="draft" aria-label="版本标签" placeholder="多个标签用逗号分隔" :disabled="saving" />
+        <button :disabled="saving">保存</button>
+        <button type="button" :disabled="saving" @click="editing = false">取消</button>
+      </form>
+    </div>
+    <div class="row">
+      <button v-for="(name, key) in tabs" :key="key" :aria-pressed="mode === key" @click="mode = key">{{ name }}</button>
+    </div>
+    <div class="body">
+      <template v-if="mode !== 'diff'">
+        <pre v-if="item[mode]">{{ item[mode] }}</pre>
+        <span v-else>{{ tabs[mode] }}为空</span>
+      </template>
+      <button v-else-if="failed" @click="compare">无法读取当前拼接内容，重试</button>
+      <span v-else-if="target === null">正在获取当前内容…</span>
+      <span v-else-if="item.text === target">该任务的当前拼接内容与快照一致</span>
+      <template v-else>
+        <span class="removed">− 已删除 · 历史拼接</span>
+        <span class="added">+ 新增 · 当前拼接</span>
+        <pre v-for="(part, i) in changes" :key="i"
+          :class="{ added: part.added, removed: part.removed }">{{ part.value }}</pre>
+      </template>
+    </div>
+    <div class="row actions">
+      <button :disabled="!item.body?.trim()" @click="emit('copy')"><Copy :size="14" />复制原稿</button>
+      <button :disabled="!item.body?.trim()" title="应用到当前任务正文" @click="emit('apply')"><RotateCcw :size="14" />应用原稿</button>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+article {
+  position: relative; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  font-size: 12px; color: var(--muted); overflow-wrap: anywhere;
+}
+article:not(:last-child) { margin-bottom: 14px; }
+article:not(:last-child)::before {
+  content: ''; position: absolute; left: -15px; top: 18px; height: calc(100% + 16px);
+  width: 1px; background: var(--line);
+}
+article::after {
+  content: ''; position: absolute; left: -19px; top: 14px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--soft);
+}
+.row, button { display: flex; align-items: center; gap: 5px; }
+.row { flex-wrap: wrap; }
+strong, pre, input { color: var(--ink); }
+.tag, button:hover:not(:disabled), button[aria-pressed=true] { background: var(--soft); color: var(--accent); }
+.tag, button, input { border-radius: 6px; padding: 3px 6px; }
+form { flex: 1 1 100%; min-width: 0; margin-block: 6px; }
+input { flex: 1; min-width: 90px; border: 1px solid var(--line); }
+.body { padding: 10px 4px; user-select: text; }
+pre { font: inherit; white-space: pre-wrap; margin: 0; }
+.removed { background: #fff0ef; color: #9e3735; }
+.added { background: #e2f7eb; color: #17633d; }
+.actions { justify-content: flex-end; color: var(--accent); }
+</style>

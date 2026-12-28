@@ -98,6 +98,15 @@ func readWorkspace(path string, s *State) ([]byte, error) {
 			n.TemplateIDs = []string{}
 		}
 	}
+	for i := range s.History {
+		h := &s.History[i]
+		if h.Tags == nil {
+			h.Tags = []string{}
+		}
+		if h.UpdatedAt == "" {
+			h.UpdatedAt = h.CreatedAt
+		}
+	}
 	return data, nil
 }
 

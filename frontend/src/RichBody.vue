@@ -14,7 +14,7 @@ import {
   Quote, SquareCode, Strikethrough
 } from 'lucide-vue-next'
 import { ImagePathDecoration } from './imagePathDecoration.js'
-import { parseOrderedPrompt } from './orderedPrompt.js'
+import { cleanClipboard, normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 
 const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
 const emit = defineEmits(['update:modelValue'])
@@ -55,10 +55,20 @@ const LiteralPath = Mark.create({
 
 function serialize(instance) {
   const doc = instance.getJSON()
-  function preservePaths(node) {
+  function prepareMarkdown(node) {
     if (node.type === 'codeBlock') return
     node.content?.forEach((child, i, siblings) => {
-      if (child.type !== 'text') return preservePaths(child)
+      if (child.type === 'listItem') {
+        // Tiptap indents nested blocks, but not the opening paragraph.
+        // Only add this level's marker width; parents supply outer indents.
+        const width = node.type === 'orderedList' ? `${(node.attrs?.start || 1) + i}. `.length : 2
+        child.content?.[0]?.content?.forEach((part, j, parts) => {
+          if (part.type === 'hardBreak' && parts[j + 1] && parts[j + 1].type !== 'hardBreak') {
+            part.attrs = { indent: ' '.repeat(width) }
+          }
+        })
+      }
+      if (child.type !== 'text') return prepareMarkdown(child)
       if (!child.marks && pathLine.test(child.text) &&
           (!i || siblings[i - 1].type === 'hardBreak') &&
           (i === siblings.length - 1 || siblings[i + 1].type === 'hardBreak')) {
@@ -66,8 +76,10 @@ function serialize(instance) {
       }
     })
   }
-  preservePaths(doc)
-  return instance.markdown.serialize(doc)
+  prepareMarkdown(doc)
+  // Each block boundary is one Enter. Render independently so adjacent
+  // empty rows don't trigger Tiptap's &nbsp; paragraph placeholders.
+  return doc.content.map(block => instance.markdown.renderNodes(block, doc)).join('\n')
 }
 
 function selectsBody({ doc, selection }) {
@@ -75,11 +87,32 @@ function selectsBody({ doc, selection }) {
     selection.to >= Selection.atEnd(doc).to
 }
 
-function pasteText(view, text) {
+function selectedText({ doc, selection: { from, to } }) {
+  const rows = []
+  doc.nodesBetween(from, to, (node, pos, parent, index) => {
+    if (!node.isTextblock) return
+    const start = Math.max(0, from - pos - 1)
+    const end = Math.min(node.content.size, to - pos - 1)
+    let prefix = ''
+    // Use the original list index, not the index within the copied slice.
+    if (!start && end === node.content.size && !index && parent.type.name === 'listItem') {
+      const before = doc.resolve(pos)
+      const list = before.node(-1)
+      prefix = list.type.name === 'orderedList'
+        ? `${list.attrs.start + before.index(-1)}. ` : '- '
+    }
+    rows.push(prefix + node.textBetween(start, end, '', '\n'))
+    return false
+  })
+  return rows.join('\n')
+}
+
+function pasteText(view, text, template = false) {
   const { doc, schema, selection, storedMarks, tr } = view.state
   const { $from, $to } = selection
   const inCode = $from.parent.type.spec.code && $from.sameParent($to)
-  const parsed = !inCode && parseOrderedPrompt(editor.value.markdown, text)
+  if (!inCode) text = normalizePrompt(text)
+  const parsed = !inCode && parseOrderedPrompt(editor.value.markdown, text, template)
   const wholeBody = !inCode && selectsBody(view.state)
   const blank = doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph &&
     !doc.firstChild.content.size && (!!parsed || !storedMarks?.length)
@@ -90,6 +123,16 @@ function pasteText(view, text) {
   if (parsed) {
     // A closed slice keeps the list wrapper even when splitting a paragraph.
     content = schema.nodeFromJSON(parsed).content
+    // Merge prose with both sides of the selection, including templates
+    // with blank lines, rather than splitting off two extra paragraphs.
+    if (template && !blank && !wholeBody && parsed.content.every(n => n.type === 'paragraph')) {
+      const inline = []
+      content.forEach((paragraph, _, index) => {
+        if (index) inline.push(schema.nodes.hardBreak.create())
+        paragraph.forEach(child => inline.push(child))
+      })
+      content = Fragment.fromArray(inline)
+    }
   } else if (inCode) {
     content = Fragment.from(schema.text(text.replace(/\r\n?/g, '\n')))
   } else {
@@ -105,7 +148,8 @@ function pasteText(view, text) {
   // Splitting a paragraph can leave the caret at the start of the original suffix.
   const { $cursor } = tr.selection
   const last = content.lastChild
-  if (last?.type === schema.nodes.orderedList && $cursor?.parent.type === schema.nodes.paragraph &&
+  if ((last?.type === schema.nodes.orderedList || last?.type === schema.nodes.bulletList) &&
+      $cursor?.parent.type === schema.nodes.paragraph &&
       !$cursor.parentOffset) {
     const end = tr.doc.resolve($cursor.before())
     if (end.pos - last.nodeSize >= tr.mapping.map(selection.from, -1) && end.nodeBefore?.eq(last)) {
@@ -130,7 +174,7 @@ const editor = useEditor({
       hardBreak: false, trailingNode: false, underline: false,
       link: { openOnClick: false, autolink: false, linkOnPaste: false }
     }),
-    HardBreak.extend({ renderMarkdown: () => '\n' }),
+    HardBreak.extend({ renderMarkdown: node => '\n' + (node.attrs?.indent ?? '') }),
     LiteralPath,
     ImagePathDecoration,
     Markdown.configure({ marked })
@@ -150,14 +194,9 @@ const editor = useEditor({
         return true
       },
       copy(view, event) {
-        if (!event.clipboardData || !selectsBody(view.state)) return false
-        let hasList = false
-        view.state.doc.descendants(node => {
-          if (node.type === view.state.schema.nodes.orderedList) hasList = true
-          return !hasList
-        })
-        if (!hasList) return false
-        event.clipboardData.setData('text/plain', current)
+        if (!event.clipboardData || view.state.selection.empty) return false
+        const text = selectsBody(view.state) ? current : selectedText(view.state)
+        event.clipboardData.setData('text/plain', cleanClipboard(text))
         event.preventDefault()
         return true
       },
@@ -183,7 +222,7 @@ function load(value) {
   current = value
   const instance = editor.value
   if (!instance) return
-  const doc = parseOrderedPrompt(instance.markdown, value) ?? instance.markdown.parse(value)
+  const doc = parseOrderedPrompt(instance.markdown, normalizePrompt(value), true)
   if (!doc.content.length) doc.content.push({ type: 'paragraph' })
   instance.chain().setMeta('addToHistory', false).setContent(doc, { emitUpdate: false }).run()
 }
@@ -224,7 +263,15 @@ function insertPaths(paths) {
   }).insertContent(nodes).run()
 }
 
-defineExpose({ focus, insertPaths })
+function insertText(text) {
+  const instance = editor.value
+  if (!instance || !text) return false
+  pasteText(instance.view, text, true)
+  focus()
+  return true
+}
+
+defineExpose({ focus, insertPaths, insertText })
 
 const tools = [
   ['一级标题', Heading1, 'heading', 'toggleHeading', { level: 1 }],

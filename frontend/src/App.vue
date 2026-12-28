@@ -1,5 +1,5 @@
 <script setup>
-import { provide, ref } from 'vue'
+import { provide, ref, watch } from 'vue'
 import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, GitFork, Save, X } from 'lucide-vue-next'
 import Sidebar from './Sidebar.vue'
 import Editor from './Editor.vue'
@@ -11,6 +11,19 @@ import { useWorkspace } from './workspace.js'
 import './style.css'
 
 const page = ref('')
+const fontKey = 'prompttree.font'
+const font = ref('')
+try { font.value = localStorage.getItem(fontKey) || '' } catch { /* 使用默认字体 */ }
+watch(font, (family, previous) => {
+  const style = document.documentElement.style
+  if (family) style.setProperty('--user-font', `"${CSS.escape(family)}", var(--default-font)`)
+  else style.removeProperty('--user-font')
+  if (previous === undefined) return
+  try {
+    if (family) localStorage.setItem(fontKey, family)
+    else localStorage.removeItem(fontKey)
+  } catch { /* 存储不可用时仍在本次会话中生效 */ }
+}, { immediate: true })
 const opening = ref(false)
 const templateManager = ref(null)
 const { workspace, ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty } =
@@ -64,7 +77,7 @@ async function create(kind) {
     </div>
     <TemplateManager v-if="page === 'templates'" ref="templateManager" class="pane"
       @dirty="setTemplateDirty" @close="closePage" />
-    <StorageSettings v-else-if="page === 'storage'" class="pane" @close="closePage" />
+    <StorageSettings v-else-if="page === 'storage'" v-model:font="font" class="pane" @close="closePage" />
     <Editor v-else-if="selected?.kind === 'task'" :key="selected.id" class="pane" @templates="openPage('templates')" />
     <Topic v-else-if="selected" :key="selected.id" class="pane" />
     <main v-else class="pane empty">
@@ -130,13 +143,13 @@ async function create(kind) {
 }
 .mark :deep(circle) { fill: var(--paper); stroke: var(--paper); }
 h1, h2 { margin: 0; line-height: 1.4; font-weight: 600; }
-h1 { font-size: 24px; }
-p { margin: 10px 0 24px; color: var(--muted); overflow-wrap: anywhere; }
+h1 { font-size: 20px; }
+p { margin: 7px 0 16px; color: var(--muted); overflow-wrap: anywhere; }
 .actions, .notice, button, h2 { display: flex; align-items: center; gap: 8px; }
 .actions { gap: 12px; }
 button {
-  height: 36px;
-  padding: 0 15px;
+  height: 30px;
+  padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);
@@ -158,9 +171,9 @@ section {
   border-radius: 14px;
   box-shadow: 0 16px 48px #15223d33;
 }
-h2 { font-size: 18px; }
+h2 { font-size: 16px; }
 h2 svg { color: #b95818; }
-section p { line-height: 1.75; }
+section p { line-height: 1.5; }
 section .actions { justify-content: flex-end; }
 .notice {
   left: 50%;

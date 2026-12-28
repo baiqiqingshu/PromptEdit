@@ -1,8 +1,27 @@
 <script setup>
 import { computed, inject, onMounted, ref } from 'vue'
-import { ArrowLeft, ArrowRightLeft, Database, Folder, FolderOpen, HardDrive, Info, Lock, Usb } from 'lucide-vue-next'
+import { ArrowLeft, ArrowRightLeft, Database, Folder, FolderOpen, HardDrive, Info, Lock, Type, Usb } from 'lucide-vue-next'
 
 const emit = defineEmits(['close'])
+const font = defineModel('font', { type: String, required: true })
+const families = ref(['微软雅黑', 'Microsoft YaHei UI', '宋体', '黑体', '楷体', '等线', 'PingFang SC',
+  'Noto Sans CJK SC', 'Segoe UI', 'Arial', 'Consolas'])
+const canListFonts = typeof window.queryLocalFonts === 'function'
+const listing = ref(false)
+const fontHint = ref('可选择或输入已安装的字体名称，未安装时使用默认字体。')
+async function listFonts() {
+  listing.value = true
+  try {
+    const local = await window.queryLocalFonts()
+    const names = [...new Set(local.map(item => item.family))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    if (names.length) families.value = names
+    fontHint.value = `已读取 ${names.length} 种系统字体，也可手动输入。`
+  } catch {
+    fontHint.value = '无法读取字体列表，请手动输入系统字体名称。'
+  } finally {
+    listing.value = false
+  }
+}
 const { changeStorage } = inject('workspace')
 const app = () => window.go.main.App
 const modes = {
@@ -69,9 +88,21 @@ function apply() {
   <main class="settings">
     <header>
       <button :disabled="busy" @click="emit('close')"><ArrowLeft :size="16" />返回</button>
-      <h1>存储设置</h1>
+      <h1>字体与存储设置</h1>
     </header>
     <div class="scroll">
+      <section>
+        <div class="row font-row">
+          <h2><Type :size="17" /><label for="font">系统字体</label></h2>
+          <input id="font" v-model.trim="font" list="font-families" placeholder="默认字体" maxlength="128" />
+          <datalist id="font-families">
+            <option v-for="family in families" :key="family" :value="family" />
+          </datalist>
+          <button v-if="canListFonts" :disabled="listing" @click="listFonts">读取系统字体</button>
+          <button :disabled="!font" @click="font = ''">恢复默认</button>
+        </div>
+        <p aria-live="polite">{{ fontHint }}</p>
+      </section>
       <template v-if="info">
         <section>
           <div class="row">
@@ -139,44 +170,46 @@ function apply() {
 
 <style scoped>
 .settings { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); font-size: 13px; }
-.scroll { overflow: auto; flex: 1; padding: 20px max(22px, 50% - 460px); }
-header, h2, .row, label, button, footer, .note, .current { display: flex; align-items: center; gap: 10px; }
+.scroll { overflow: auto; flex: 1; padding: 10px max(12px, 50% - 460px); }
+header, h2, .row, label, button, footer, .note, .current { display: flex; align-items: center; gap: 7px; }
+.font-row { flex-wrap: wrap; }
+#font { flex: 1; min-width: 140px; height: 29px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; cursor: text; }
 svg { flex-shrink: 0; }
 .row { justify-content: space-between; }
-header { flex: 0 0 68px; gap: 18px; border-bottom: 1px solid var(--line); background: var(--paper); padding: 0 24px; }
-h1 { margin: 0; font-size: 18px; border-left: 1px solid var(--line); padding-left: 18px; }
-h2, legend { margin: 0; padding: 0; font-size: 15px; font-weight: 600; }
+header { flex: 0 0 var(--bar-height); gap: 12px; border-bottom: 1px solid var(--line); background: var(--paper); padding: 0 14px; }
+h1 { margin: 0; font-size: 16px; border-left: 1px solid var(--line); padding-left: 12px; }
+h2, legend { margin: 0; padding: 0; font-size: 14px; font-weight: 600; }
 h2 svg, .note svg { color: var(--accent); }
 .badge { padding: 2px 9px; border-radius: 12px; background: var(--soft); color: var(--accent); font-size: 12px; font-weight: 500; }
-section, dialog { background: var(--paper); color: var(--ink); padding: 16px 20px; border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
-section + section { margin-top: 16px; }
-p { color: var(--muted); margin: 10px 0 0; overflow-wrap: anywhere; }
-.path { background: var(--panel); border-radius: 8px; color: var(--ink); padding: 9px 12px; user-select: text; font-family: Consolas, "Microsoft YaHei UI", monospace; }
-.current { font-size: 14px; font-weight: 600; }
+section, dialog { background: var(--paper); color: var(--ink); padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+section + section { margin-top: 10px; }
+p { color: var(--muted); margin: 6px 0 0; overflow-wrap: anywhere; }
+.path { background: var(--panel); border-radius: 8px; color: var(--ink); padding: 6px 9px; user-select: text; font-family: var(--user-font, Consolas, "Microsoft YaHei UI", monospace); }
+.current { font-size: 13px; font-weight: 600; }
 .current svg { color: #d57b36; fill: var(--warm); }
 .row p { margin: 0; flex: 1; min-width: 0; }
 .target { margin-top: 12px; color: var(--muted); }
 .target button { color: var(--accent); }
 fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
-fieldset + fieldset, .apply { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
-legend { float: left; width: 100%; margin-bottom: 9px; }
+fieldset + fieldset, .apply { border-top: 1px solid var(--line); margin-top: 9px; padding-top: 8px; }
+legend { float: left; width: 100%; margin-bottom: 5px; }
 legend + * { clear: both; }
 label { cursor: pointer; border-radius: 10px; transition: background .14s, border-color .14s; }
 fieldset:disabled label { cursor: not-allowed; opacity: .65; }
 fieldset:enabled label:hover { background: var(--panel); }
-fieldset > label { min-height: 34px; padding: 4px 8px; }
+fieldset > label { min-height: 27px; padding: 3px 6px; }
 fieldset > label strong { width: 80px; }
 fieldset > label span, small { color: var(--muted); }
 input { margin: 0; width: 16px; height: 16px; cursor: inherit; }
 input:checked + strong { color: var(--accent); }
-.choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.choices label { display: grid; grid-template-columns: 18px 1fr 16px; gap: 6px 9px; padding: 12px 14px; border: 1px solid var(--line); }
+.choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.choices label { display: grid; grid-template-columns: 18px 1fr 16px; gap: 3px 6px; padding: 7px 10px; border: 1px solid var(--line); }
 .choices label:hover { border-color: #adbee9; }
 .choices label.chosen { color: var(--accent); border-color: var(--accent); background: var(--soft); box-shadow: inset 0 0 0 .5px var(--accent); }
 .choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.choices strong { font-size: 14px; }
+.choices strong { font-size: 13px; }
 small { grid-column: 1 / -1; font-size: 12px; }
-button { gap: 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); padding: 0 12px; height: 34px; transition: background .14s, color .14s; }
+button { gap: 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 0 9px; height: 29px; transition: background .14s, color .14s; }
 button:enabled:hover { background: var(--soft); color: var(--accent); }
 .primary { background: var(--accent); color: white; border-color: var(--accent); }
 .primary:enabled:hover { background: #244ac0; color: white; }

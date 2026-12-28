@@ -57,11 +57,13 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 | 移动或排序 | `{"op":"move","id":"节点ID","parentId":"目标父ID","beforeId":"下一兄弟ID"}` | 必须显式传 `parentId`，根目录用 `""`。省略 `beforeId` 或传 `""` 追加到末尾。 |
 | 删除节点 | `{"op":"delete","id":"节点ID"}` | 只允许删除叶节点，同时删除该任务全部历史，先确认目标，不自动递归删除。 |
 | 批量删除节点 | `{"op":"deleteMany","ids":["专题ID","子专题ID","任务ID"],"revision":12}` | `ids` 必须是非空字符串数组，显式包含所有待删节点及其全部后代，重复 ID 按一次处理。先按下方流程确认。 |
-| 新建模板 | `{"op":"template","title":"格式","body":"请用表格输出。"}` | 从返回的 `state.templates` 核对模板 ID。 |
+| 新建模板目录 | `{"op":"template","kind":"folder","parentId":"","title":"开发","body":""}` | 子目录传父目录 ID。目录不可用作任务模板，非空目录不可删除。 |
+| 新建模板 | `{"op":"template","parentId":"目录ID","title":"格式","body":"请用表格输出。"}` | 根目录使用空字符串。从返回的 `state.templates` 核对模板 ID。 |
 | 修改模板 | `{"op":"template","id":"模板ID","title":"格式","body":"请分条输出。"}` | 同时提供标题和正文，注意影响引用该模板的任务。 |
 | 删除模板 | `{"op":"deleteTemplate","id":"模板ID"}` | 确认后删除，同时移除节点中的引用。 |
 | 预览 | `{"op":"preview","id":"任务ID"}` | 读取 `text`，不记录历史。按 `templateIds` 顺序拼接模板，再接正文。 |
-| 保存版本 | `{"op":"snapshot","id":"任务ID"}` | 返回 `text` 并记录历史。编辑草稿用 `update`；需要记录复制或保存版本时才调用此操作。 |
+| 保存版本 | `{"op":"snapshot","id":"任务ID"}` | 同一任务的相同原稿会刷新快照并置顶。仅在明确要求保存后清空正文时附加 `clear:true`。 |
+| 版本标签 | `{"op":"historyTags","id":"版本ID","tags":["可用"]}` | 传完整标签数组，清空用 `[]`。 |
 
 ## 删除前确认与批量删除
 
@@ -85,7 +87,7 @@ $r = Invoke-PromptTree @{ op='deleteMany'; ids=@('专题ID','子专题ID','任�
 
 ## 模板拼接
 
-`preview` 和 `snapshot` 跳过纯空白模板和纯空白正文。每个非空模板独占一段，仅去掉模板首尾的 CR 和 LF，保留内部换行和缩进。段间插入两个 LF（`\n\n`），非空任务正文原样接入。拼接不会改写模板、正文或旧历史。
+`preview` 和 `snapshot` 清理首尾空白和不换行空格实体，跳过空白内容。先按顺序放模板，再放正文，段间插入两个 LF（`\n\n`）。预览不写历史。
 
 ## 连续操作示例
 
@@ -99,4 +101,4 @@ $r = Invoke-PromptTree @{ op='preview'; id=$taskId }
 $r.text
 ```
 
-查看指定任务的版本：`$r.state.history | Where-Object { $_.nodeId -eq $taskId } | Sort-Object createdAt -Descending`。每条记录包括 `id`、`nodeId`、`title`、`body`、`text`、`createdAt`。`body` 是当时的原文，`text` 是当时的拼接结果。恢复原文前先确认版本，再用 `update` 写回所需字段，不把拼接结果当作原文重复套用模板。
+查看指定任务的版本：`$r.state.history | Where-Object { $_.nodeId -eq $taskId }`。记录包括 `id`、`nodeId`、`title`、`body`、`text`、`createdAt`、`updatedAt`、`tags`，旧记录缺少更新时间时使用创建时间。`body` 是存档原稿，`text` 是拼接结果。恢复原文前先确认版本，再用 `update` 写回所需字段，不把拼接结果当作原文重复套用模板。
