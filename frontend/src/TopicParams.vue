@@ -63,8 +63,15 @@ h2 svg, form button { color: var(--accent); }
 p { margin: 10px 0; font-size: 12px; color: var(--muted); }
 .rows { overflow: auto; }
 .param { display: grid; grid-template-columns: 32% 1fr auto; gap: 6px; align-items: start; margin-top: 7px; }
-input, textarea { min-width: 0; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
-textarea { resize: vertical; line-height: 18px; }
+input, textarea { min-width: 0; min-height: 30px; line-height: 18px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
+.rows :focus-visible { outline-offset: -2px; }
+textarea {
+  width: 100%;
+  field-sizing: content;
+  max-height: 156px;
+  resize: vertical;
+  font-family: Consolas, "Courier New", var(--user-font, var(--default-font));
+}
 form input { flex: 1; }
 button { color: var(--muted); padding: 0 6px; height: 30px; border-radius: 6px; }
 button:hover { background: var(--soft); color: var(--accent); }

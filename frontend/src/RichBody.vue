@@ -5,7 +5,7 @@ import HardBreak from '@tiptap/extension-hard-break'
 import { Markdown } from '@tiptap/markdown'
 import { closeHistory } from '@tiptap/pm/history'
 import { Fragment, Slice } from '@tiptap/pm/model'
-import { AllSelection, Selection } from '@tiptap/pm/state'
+import { AllSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { Marked, Tokenizer } from 'marked'
@@ -14,6 +14,7 @@ import {
   Quote, SquareCode, Strikethrough
 } from 'lucide-vue-next'
 import { ImagePathDecoration } from './imagePathDecoration.js'
+import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
 import { cleanClipboard, normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 
 const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
@@ -79,7 +80,13 @@ function serialize(instance) {
   prepareMarkdown(doc)
   // Each block boundary is one Enter. Render independently so adjacent
   // empty rows don't trigger Tiptap's &nbsp; paragraph placeholders.
-  return doc.content.map(block => instance.markdown.renderNodes(block, doc)).join('\n')
+  return doc.content.map(block => {
+    if (block.type !== 'codeBlock') return instance.markdown.renderNodes(block, doc)
+    // StarterKit always writes three backticks, even for code containing fences.
+    const text = block.content?.map(node => node.text).join('') ?? ''
+    const fence = fenceFor(text)
+    return `${fence}${block.attrs?.language ?? ''}\n${text}\n${fence}`
+  }).join('\n')
 }
 
 function selectsBody({ doc, selection }) {
@@ -105,6 +112,38 @@ function selectedText({ doc, selection: { from, to } }) {
     return false
   })
   return rows.join('\n')
+}
+
+function insertCodeBlock() {
+  const instance = editor.value
+  if (!instance || instance.view.composing) return
+  const { state, view } = instance
+  const { schema, selection, tr } = state
+  const { $from, $to } = selection
+  if ($from.sameParent($to) && $from.parent.type.spec.code) {
+    instance.chain().focus().toggleCodeBlock().run()
+    return
+  }
+
+  // Convert the selection to one literal block, not one per paragraph.
+  const text = selection.empty ? '' : selectedText(state)
+  const block = schema.nodes.codeBlock.create(null, text ? schema.text(text) : null)
+  // The new block boundaries already supply one newline on either side.
+  let from = selection.from - ($from.nodeBefore?.type === schema.nodes.hardBreak ? 1 : 0)
+  let to = selection.to + ($to.nodeAfter?.type === schema.nodes.hardBreak ? 1 : 0)
+  if ($from.depth === 1 && from === $from.start()) from = $from.before()
+  if ($to.depth === 1 && to === $to.end()) to = $to.after()
+  if (selectsBody(state)) tr.replaceWith(0, state.doc.content.size, block)
+  else tr.replaceRangeWith(from, to, block)
+  if (!tr.docChanged) return
+  // A split paragraph can put the default selection in the trailing prose.
+  tr.mapping.maps[0].forEach((_, __, start, end) => {
+    tr.doc.nodesBetween(start, end, (node, pos) => {
+      if (node === block) tr.setSelection(TextSelection.create(tr.doc, pos + 1 + text.length))
+    })
+  })
+  view.dispatch(closeHistory(tr).scrollIntoView())
+  focus()
 }
 
 function pasteText(view, text, template = false, pos) {
@@ -182,6 +221,7 @@ const editor = useEditor({
     Markdown.configure({ marked })
   ],
   editorProps: {
+    handleKeyDown: (_, event) => codeBlockKey(event, insertCodeBlock),
     attributes: { 'aria-label': '任务正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' },
     handleDOMEvents: {
       click(_, event) {
@@ -312,8 +352,7 @@ const tools = [
   ['无序列表', List, 'bulletList', 'toggleBulletList'],
   ['有序列表', ListOrdered, 'orderedList', 'toggleOrderedList'],
   ['引用', Quote, 'blockquote', 'toggleBlockquote'],
-  ['行内代码', Code, 'code', 'toggleCode'],
-  ['代码块', SquareCode, 'codeBlock', 'toggleCodeBlock']
+  ['行内代码', Code, 'code', 'toggleCode']
 ]
 </script>
 
@@ -326,6 +365,9 @@ const tools = [
         @mousedown.prevent @click="editor.chain().focus()[command](attrs).run()">
         <component :is="icon" :size="16" />
       </button>
+      <button type="button" :title="editor.isActive('codeBlock') ? '取消多行代码块' : codeBlockTitle(task)"
+        aria-label="多行代码块" :aria-pressed="editor.isActive('codeBlock')"
+        @mousedown.prevent @click="insertCodeBlock"><SquareCode :size="16" /></button>
     </div>
     <EditorContent class="scroll" :class="{ empty: task && !modelValue }" :editor="editor" />
   </div>

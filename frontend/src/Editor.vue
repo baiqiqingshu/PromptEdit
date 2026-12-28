@@ -2,12 +2,13 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   BookmarkPlus, Check, ChevronRight, Copy, Eye, FileText, Folder, History, Layers, Paperclip,
-  Plus, Tag, X
+  Plus, SquareCode, Tag, X
 } from 'lucide-vue-next'
 import TemplatePanel from './TemplatePanel.vue'
 import { sourceDropPoint, templateType } from './templateInsertion.js'
 import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
+import { codeBlockKey, codeBlockTitle, wrapSourceCode } from './codeBlock.js'
 import SkillMenu from './SkillMenu.vue'
 import { sourceSkillCursor } from './skillCursor.js'
 import ImageLinks from './ImageLinks.vue'
@@ -191,6 +192,13 @@ function writeTemplate(text, pos) {
   const field = body.value
   field.focus()
   field.setRangeText(text, pos ?? field.selectionStart, pos ?? field.selectionEnd, 'end')
+  patch({ body: field.value })
+}
+
+function insertSourceCode() {
+  const field = body.value
+  if (!field || historyOpen.value || !canInsertTemplate()) return
+  if (!wrapSourceCode(field)) return notify('光标或选区边界已在代码块内')
   patch({ body: field.value })
 }
 
@@ -428,10 +436,13 @@ async function action(type) {
         <HistoryDialog v-if="historyOpen" @close="setSource(source)" @apply="confirmChange" @copy="copyOriginal" />
         <RichBody v-if="!source" v-show="!historyOpen" task v-model="bodyModel" ref="rich" @paste.capture="pasteBody" />
         <textarea v-else v-show="!historyOpen" ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
+          @keydown="codeBlockKey($event, insertSourceCode)"
           @paste.capture="pasteBody"
           placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
         <ImageLinks v-if="source && !historyOpen" :text="bodyModel" />
         <footer>
+          <button v-if="source && !historyOpen" type="button" :title="codeBlockTitle()"
+            @mousedown.prevent @click="insertSourceCode"><SquareCode />多行代码块</button>
           <span>{{ selected.body.length.toLocaleString() }} 字符</span>
           <span v-if="updated" class="time">更新于 {{ updated }}</span>
           <span><Check :size="14" />自动保存草稿</span>
