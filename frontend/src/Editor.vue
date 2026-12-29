@@ -1,10 +1,11 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  BookmarkPlus, Check, ChevronRight, Copy, Eye, FileText, Folder, History, Layers, Paperclip,
+  BookmarkPlus, Braces, Check, ChevronRight, Copy, Eye, FileText, Folder, History, Layers, Paperclip,
   Plus, SquareCode, Tag, X
 } from 'lucide-vue-next'
 import TemplatePanel from './TemplatePanel.vue'
+import TopicParams from './TopicParams.vue'
 import { sourceDropPoint, templateType } from './templateInsertion.js'
 import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
@@ -41,6 +42,9 @@ const drawer = ref(false)
 const collapsed = ref(false)
 const panelVisible = computed(() => narrow.value ? drawer.value : !collapsed.value)
 const historyOpen = ref(false)
+const paramsDialog = ref(null)
+const paramsOpen = ref(false)
+const paramCount = computed(() => Object.keys(selected.value.params ?? {}).length)
 const confirmation = ref(null)
 const pending = ref(null)
 const clearing = ref(false)
@@ -147,7 +151,7 @@ function setTemplateDrag(read) {
 }
 
 function canInsertTemplate() {
-  return current() && !clearing.value && !confirmation.value?.open && preview.value === null
+  return current() && !clearing.value && !paramsOpen.value && !confirmation.value?.open && preview.value === null
 }
 
 function draftDrag(event) {
@@ -204,7 +208,7 @@ function insertSourceCode() {
 }
 
 function insertPaths(paths) {
-  if (!current() || !paths?.length || clearing.value || historyOpen.value || preview.value !== null || confirmation.value.open) return
+  if (!paths?.length || historyOpen.value || !canInsertTemplate()) return
   if (!source.value) return rich.value?.insertPaths(paths)
   // Mutate the live textarea before patching so saving never resets its selection.
   const field = body.value
@@ -393,6 +397,10 @@ async function action(type) {
       </nav>
       <div class="tools">
         <button title="在光标处插入本地文件路径" :disabled="picking || historyOpen" @click="pickFiles"><Paperclip />插入附件</button>
+        <button type="button" class="outline" aria-haspopup="dialog" :disabled="editorBusy"
+          :title="`任务属性（本地 ${paramCount} 项）`" @click="paramsOpen = true; paramsDialog.showModal()">
+          <Braces />属性 {{ paramCount }}
+        </button>
         <button class="panel-toggle" :aria-expanded="panelVisible" @click="togglePanel">
           <Layers />模板 {{ templateCount }}
         </button>
@@ -460,6 +468,11 @@ async function action(type) {
         <span v-if="dropCaret" class="drop-caret" :style="dropCaret" aria-hidden="true" />
       </Teleport>
     </div>
+    <dialog ref="paramsDialog" class="params-dialog" aria-label="任务属性"
+      @keydown.esc.stop @close="paramsOpen = false">
+      <button type="button" autofocus aria-label="关闭任务属性" @click="paramsDialog.close()"><X /></button>
+      <TopicParams v-if="paramsOpen" />
+    </dialog>
     <dialog ref="confirmation" class="confirm" aria-labelledby="change-title">
       <strong id="change-title">应用正文原稿？</strong>
       <p>将用「{{ pending?.item.title || '未命名任务' }}」的历史原稿覆盖当前任务正文。需要保留当前内容时，请先存版本。</p>
@@ -587,6 +600,22 @@ dialog {
   box-shadow: 0 18px 70px #15223d2b; padding: 0; color: var(--ink);
 }
 dialog::backdrop { background: #15223d5c; }
+.params-dialog {
+  width: min(620px, 94vw); max-height: 85vh; overflow: auto;
+  padding: 12px; background: var(--paper);
+}
+.params-dialog > button {
+  position: absolute; top: 16px; right: 20px; width: 32px; height: 32px;
+  padding: 0; color: var(--muted);
+}
+.params-dialog > button:hover { color: var(--accent); }
+.params-dialog :deep(h2) { padding-right: 36px; }
+.params-dialog :deep(.params) { max-height: none; }
+@container (max-width: 540px) {
+  .editor > .commands { flex-wrap: wrap; }
+  .editor > .commands .path { flex-basis: 100%; }
+  .editor > .commands .tools { gap: 3px; }
+}
 .preview { display: flex; flex-direction: column; height: 80vh; }
 .preview pre {
   flex: 1; margin: 0; padding: var(--pad); overflow: auto; white-space: pre-wrap;

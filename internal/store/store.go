@@ -171,6 +171,20 @@ func (s *State) templateBody(id string) (string, error) {
 	return s.Templates[i].Body, nil
 }
 
+func (n *Node) setParams(params map[string]string) error {
+	for key := range params {
+		if key == "" || strings.TrimSpace(key) != key || strings.ContainsAny(key, "{}\r\n") {
+			return errors.New("参数名不能为空、含首尾空白、大括号或换行符")
+		}
+	}
+	if params != nil {
+		n.Params = params
+	} else if n.Params == nil {
+		n.Params = map[string]string{}
+	}
+	return nil
+}
+
 var placeholder = regexp.MustCompile(`\{\{[^{}\r\n]+\}\}`)
 
 func render(text string, params map[string]string) string {
@@ -186,25 +200,25 @@ func render(text string, params map[string]string) string {
 func (s *State) compose(n Node) (string, error) {
 	ids := n.TemplateIDs
 	params := map[string]string{}
-	parent := n.ParentID
-	for depth := 0; parent != ""; depth++ {
-		i := s.nodeIndex(parent)
-		if i < 0 || depth >= len(s.Nodes) {
-			return "", errors.New("父节点不存在或层级循环")
-		}
-		p := &s.Nodes[i]
-		parent = p.ParentID
-		if p.Kind != "topic" {
-			continue
-		}
-		// 模板整组继承；即使模板已确定，仍需向上查找缺少的参数。
-		if !n.TemplateOverride && len(ids) == 0 && len(p.TemplateIDs) > 0 {
-			ids = p.TemplateIDs
-		}
+	p := &n
+	for depth := 0; ; depth++ {
+		// 参数逐键取最近的定义，空值也会遮蔽上层。
 		for key, value := range p.Params {
 			if _, found := params[key]; !found {
 				params[key] = value
 			}
+		}
+		if p.ParentID == "" {
+			break
+		}
+		i := s.nodeIndex(p.ParentID)
+		if i < 0 || depth >= len(s.Nodes) {
+			return "", errors.New("父节点不存在或层级循环")
+		}
+		p = &s.Nodes[i]
+		// 模板只从专题整组继承。
+		if p.Kind == "topic" && !n.TemplateOverride && len(ids) == 0 && len(p.TemplateIDs) > 0 {
+			ids = p.TemplateIDs
 		}
 	}
 	parts := make([]string, 0, len(ids)+1)
@@ -319,8 +333,10 @@ func (s *State) apply(q request, out *response) error {
 			return err
 		}
 		n := Node{ID: id, Kind: q.Kind, Title: title, Tags: []string{}, TemplateIDs: []string{}, UpdatedAt: now()}
+		if err := n.setParams(q.Params); err != nil {
+			return err
+		}
 		if n.Kind == "topic" {
-			n.Params = map[string]string{}
 			if q.TemplateIDs != nil {
 				for _, templateID := range q.TemplateIDs {
 					if _, err := s.templateBody(templateID); err != nil {
@@ -380,16 +396,8 @@ func (s *State) apply(q request, out *response) error {
 		case "move":
 			return s.move(i, q)
 		case "update":
-			if q.Params != nil {
-				if n.Kind != "topic" {
-					return errors.New("仅专题可设置参数")
-				}
-				for key := range q.Params {
-					if key == "" || strings.TrimSpace(key) != key || strings.ContainsAny(key, "{}\r\n") {
-						return errors.New("参数名不能为空、含首尾空白、大括号或换行符")
-					}
-				}
-				n.Params = q.Params
+			if err := n.setParams(q.Params); err != nil {
+				return err
 			}
 			if q.TemplateOverride != nil {
 				if n.Kind != "task" {
@@ -575,8 +583,8 @@ func example() State {
 	return State{
 		Nodes: []Node{
 			{ID: "web", Kind: "topic", Title: "Web 开发示例", Body: "试着调整专题模板顺序，修改应用和存储参数，再预览「搭建待办清单页面」任务。", Tags: []string{}, TemplateIDs: []string{"ui", "a11y"}, Params: params, UpdatedAt: at},
-			{ID: "todo", ParentID: "web", Kind: "task", Title: "搭建待办清单页面", Body: "开发一个{{ 应用 }}页面，支持添加任务和标记完成。用 {{ 存储 }} 保存任务，刷新后恢复列表。没有任务时显示添加引导。", Tags: []string{"前端", "页面"}, TemplateIDs: []string{}, UpdatedAt: at},
-			{ID: "filter", ParentID: "web", Kind: "task", Title: "增加状态筛选", Body: "在列表顶部增加全部、待办、已完成三个筛选项，显示各自的任务数量。切换筛选时保留输入框中的草稿。", Tags: []string{"交互"}, TemplateIDs: []string{"a11y"}, UpdatedAt: at},
+			{ID: "todo", ParentID: "web", Kind: "task", Title: "搭建待办清单页面", Body: "开发一个{{ 应用 }}页面，支持添加任务和标记完成。用 {{ 存储 }} 保存任务，刷新后恢复列表。没有任务时显示添加引导。", Tags: []string{"前端", "页面"}, TemplateIDs: []string{}, Params: map[string]string{}, UpdatedAt: at},
+			{ID: "filter", ParentID: "web", Kind: "task", Title: "增加状态筛选", Body: "在列表顶部增加全部、待办、已完成三个筛选项，显示各自的任务数量。切换筛选时保留输入框中的草稿。", Tags: []string{"交互"}, TemplateIDs: []string{"a11y"}, Params: map[string]string{}, UpdatedAt: at},
 		},
 		Templates: []Template{
 			{ID: "frontend", Kind: "folder", Title: "前端开发"}, ui, a11y,

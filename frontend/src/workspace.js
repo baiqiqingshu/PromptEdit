@@ -212,8 +212,8 @@ export function useWorkspace(confirmClose) {
         current.value = result.id
         const available = new Set(result.state.templates.filter(item => item.kind !== 'folder').map(item => item.id))
         const fields = { title, body, tags, templateIds: (templateIds ?? []).filter(id => available.has(id)) }
-        if (kind === 'topic') fields.params = params ?? {}
-        else fields.templateOverride = !!templateOverride
+        fields.params = params ?? {}
+        if (kind === 'task') fields.templateOverride = !!templateOverride
         draft = { id: result.id, fields }
         publish(result.state)
       } else {
