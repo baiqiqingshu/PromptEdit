@@ -6,7 +6,7 @@ export function cleanClipboard(text) {
 }
 
 function hasList(node) {
-  return node.type === 'orderedList' || node.type === 'bulletList' || node.content?.some(hasList)
+  return ['orderedList', 'bulletList', 'taskList'].includes(node.type) || node.content?.some(hasList)
 }
 
 // Only remove old paragraph placeholders, never entities inside prose or code.
@@ -75,6 +75,8 @@ export function parseOrderedPrompt(markdown, text, force = false) {
     }
     fence = line.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? ''
     if (fence) hasFence = true
+    // Clipboard trimming can remove the space required by TaskList's tokenizer.
+    if (/^ *[-+*][ \t]+\[[ xX]\]$/.test(line)) line += ' '
     // Tiptap strips one space too few from numbered continuations. Fold
     // only prose into its item, leaving nested markers to the list parser.
     const marker = line.match(/^ *(?:\d+[.)]|[-+*]) /)?.[0]
@@ -97,7 +99,8 @@ export function parseOrderedPrompt(markdown, text, force = false) {
     // Marked won't interrupt prose for "2.", and Tiptap otherwise treats
     // unindented prose after an item as a lazy continuation of that item.
     if (item) {
-      const kind = item[1].length === 1 ? 'bullet' : 'ordered'
+      const kind = item[1].length > 1 ? 'ordered'
+        : /^\[[ xX]\][ \t]/.test(line.slice(item[0].length)) ? 'task' : 'bullet'
       if (!listKind || (/^\S/.test(line) && listKind !== kind)) {
         flush()
         listKind = kind

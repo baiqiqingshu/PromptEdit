@@ -2,6 +2,7 @@
 import { onMounted, watch } from 'vue'
 import { Mark } from '@tiptap/core'
 import HardBreak from '@tiptap/extension-hard-break'
+import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Markdown } from '@tiptap/markdown'
 import { closeHistory } from '@tiptap/pm/history'
 import { Fragment, Slice } from '@tiptap/pm/model'
@@ -10,7 +11,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { Marked, Tokenizer } from 'marked'
 import {
-  Bold, Code, Heading1, Heading2, Heading3, Italic, List, ListOrdered,
+  Bold, Code, Heading1, Heading2, Heading3, Italic, List, ListChecks, ListOrdered,
   Quote, SquareCode, Strikethrough
 } from 'lucide-vue-next'
 import { ImagePathDecoration } from './imagePathDecoration.js'
@@ -21,7 +22,14 @@ const props = defineProps({ modelValue: { type: String, required: true }, task: 
 const emit = defineEmits(['update:modelValue'])
 
 // File paths on their own lines are literal, including UNC prefixes and underscores.
-const pathLine = /^(?:[a-z]:[\\/]|\\\\|\/(?!\/)|\.{1,2}[\\/])[^\r\n]+/i
+const rootedPath = /^(?:[a-z]:[\\/]|\\\\|\/(?!\/)|\.{1,2}[\\/])[^\r\n]+/i
+// Require two single separators and a plain second component before allowing
+// dotfiles such as skills\.system. Leave doubled escapes to Markdown.
+const segment = String.raw`[\p{L}\p{N}][\p{L}\p{N}_.-]*`
+const relativePath = new RegExp(String.raw`^${segment}\\${segment}(?:\\\.?${segment})+\\?(?=\r?\n|$)`, 'u')
+function pathLine(text) {
+  return text.match(rootedPath)?.[0] ?? text.match(relativePath)?.[0]
+}
 const marked = new Marked({
   breaks: true,
   tokenizer: {
@@ -41,7 +49,7 @@ const marked = new Marked({
     level: 'inline',
     tokenizer(src, tokens) {
       if (tokens.length && tokens.at(-1).type !== 'br') return
-      const raw = src.match(pathLine)?.[0]
+      const raw = pathLine(src)
       if (raw) return { type: 'escape', raw, text: raw }
     }
   }]
@@ -70,7 +78,7 @@ function serialize(instance) {
         })
       }
       if (child.type !== 'text') return prepareMarkdown(child)
-      if (!child.marks && pathLine.test(child.text) &&
+      if (!child.marks && pathLine(child.text) &&
           (!i || siblings[i - 1].type === 'hardBreak') &&
           (i === siblings.length - 1 || siblings[i + 1].type === 'hardBreak')) {
         child.marks = [{ type: 'literalPath' }]
@@ -96,19 +104,28 @@ function selectsBody({ doc, selection }) {
 
 function selectedText({ doc, selection: { from, to } }) {
   const rows = []
+  const childIndents = new Map()
   doc.nodesBetween(from, to, (node, pos, parent, index) => {
     if (!node.isTextblock) return
     const start = Math.max(0, from - pos - 1)
     const end = Math.min(node.content.size, to - pos - 1)
     let prefix = ''
     // Use the original list index, not the index within the copied slice.
-    if (!start && end === node.content.size && !index && parent.type.name === 'listItem') {
+    let continuation = ''
+    if (!start && end === node.content.size && !index &&
+        ['listItem', 'taskItem'].includes(parent.type.name)) {
       const before = doc.resolve(pos)
       const list = before.node(-1)
-      prefix = list.type.name === 'orderedList'
+      // Indent only under copied parents, so a copied subtree starts at column zero.
+      const indent = childIndents.get(before.node(-2)) ?? ''
+      const marker = list.type.name === 'orderedList'
         ? `${list.attrs.start + before.index(-1)}. ` : '- '
+      continuation = indent + ' '.repeat(marker.length)
+      childIndents.set(parent, continuation)
+      prefix = indent + marker
+      if (parent.type.name === 'taskItem') prefix += parent.attrs.checked ? '[x] ' : '[ ] '
     }
-    rows.push(prefix + node.textBetween(start, end, '', '\n'))
+    rows.push(prefix + node.textBetween(start, end, '', '\n' + continuation))
     return false
   })
   return rows.join('\n')
@@ -189,7 +206,7 @@ function pasteText(view, text, template = false, pos) {
   // Splitting a paragraph can leave the caret at the start of the original suffix.
   const { $cursor } = tr.selection
   const last = content.lastChild
-  if ((last?.type === schema.nodes.orderedList || last?.type === schema.nodes.bulletList) &&
+  if (last?.type.isInGroup('list') &&
       $cursor?.parent.type === schema.nodes.paragraph &&
       !$cursor.parentOffset) {
     const end = tr.doc.resolve($cursor.before())
@@ -216,6 +233,11 @@ const editor = useEditor({
       link: { openOnClick: false, autolink: false, linkOnPaste: false }
     }),
     HardBreak.extend({ renderMarkdown: node => '\n' + (node.attrs?.indent ?? '') }),
+    TaskList,
+    TaskItem.configure({
+      nested: true,
+      a11y: { checkboxLabel: node => node.firstChild?.textContent || '任务项' }
+    }),
     LiteralPath,
     ImagePathDecoration,
     Markdown.configure({ marked })
@@ -351,6 +373,7 @@ const tools = [
   ['删除线', Strikethrough, 'strike', 'toggleStrike'],
   ['无序列表', List, 'bulletList', 'toggleBulletList'],
   ['有序列表', ListOrdered, 'orderedList', 'toggleOrderedList'],
+  ['任务列表', ListChecks, 'taskList', 'toggleTaskList'],
   ['引用', Quote, 'blockquote', 'toggleBlockquote'],
   ['行内代码', Code, 'code', 'toggleCode']
 ]
@@ -428,6 +451,13 @@ const tools = [
 .scroll :deep(h3) { font-size: 1.15em; }
 .scroll :deep(:is(ul,ol)) { padding-left: 1.65em; margin: .25em 0; }
 .scroll :deep(ol) { list-style: decimal outside; padding-left: 2.25em; }
+.scroll :deep(ul[data-type="taskList"]) { list-style: none; padding-left: 0; }
+.scroll :deep(ul[data-type="taskList"] > li) { display: flex; gap: .5em; }
+.scroll :deep(li[data-checked] > div) { flex: 1; min-width: 0; }
+.scroll :deep(li[data-checked] > label) { display: flex; align-items: center; height: 1lh; cursor: pointer; }
+.scroll :deep(li[data-checked] input[type="checkbox"]) {
+  width: 1em; height: 1em; margin: 0; accent-color: var(--accent); cursor: pointer;
+}
 .scroll :deep(blockquote) { margin: .5em 0; border-left: 3px solid var(--accent); padding-left: 1em; color: var(--muted); }
 .scroll :deep(code), .scroll :deep(pre) { font: .93em/1.65 Consolas, monospace; background: var(--panel); border-radius: 5px; padding: 2px 4px; }
 .scroll :deep(pre) { padding: 12px; white-space: pre-wrap; margin: .5em 0; }

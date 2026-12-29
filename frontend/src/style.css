@@ -1,3 +1,10 @@
+/* Some CJK fonts give ASCII backslashes a full-width advance. */
+@font-face {
+  font-family: "PromptTree Backslash";
+  src: local("Arial"), local("Segoe UI");
+  unicode-range: U+005C;
+}
+
 :root {
   --ink: #182741;
   --muted: #65748c;
@@ -64,6 +71,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 #app .rich-body .format button { width: 25px; height: 25px; }
 #app .rich-body .scroll .tiptap {
   padding-block: 8px 12px;
+  font-family: "PromptTree Backslash", var(--user-font, var(--default-font));
   font-size: var(--body-size);
   line-height: var(--body-leading);
 }

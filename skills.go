@@ -73,21 +73,29 @@ func (a *App) ListSkills() []Skill {
 			scan(filepath.Join(home, "skills", ".system"), "Codex System")
 		}
 	}
+	genmate := func(home string) {
+		if filepath.IsAbs(home) {
+			root := filepath.Join(home, "skills")
+			scan(root, "GenMate")
+			scan(filepath.Join(root, ".system"), "GenMate System")
+		}
+	}
 	common := func(base string) {
 		if filepath.IsAbs(base) {
 			scan(filepath.Join(base, ".agents", "skills"), "Agents")
 			codex(filepath.Join(base, ".codex"))
 			scan(filepath.Join(base, ".claude", "skills"), "Claude")
-			scan(filepath.Join(base, ".genmate", "skills"), "GenMate")
+			genmate(filepath.Join(base, ".genmate"))
 		}
 	}
 	home, _ := os.UserHomeDir()
 	common(home)
 	codex(os.Getenv("CODEX_HOME"))
-	if genmate := os.Getenv("GENMATE_HOME"); filepath.IsAbs(genmate) {
-		scan(filepath.Join(genmate, "skills"), "GenMate")
-	}
+	genmate(os.Getenv("GENMATE_HOME"))
 	if runtime.GOOS == "windows" {
+		if roaming := os.Getenv("APPDATA"); filepath.IsAbs(roaming) {
+			genmate(filepath.Join(roaming, "genmate"))
+		}
 		data := os.Getenv("ProgramData")
 		if !filepath.IsAbs(data) {
 			data = `C:\ProgramData`
@@ -98,7 +106,7 @@ func (a *App) ListSkills() []Skill {
 		codex(filepath.Join(data, "OpenAI", "Codex"))
 		scan(filepath.Join(data, "Claude", "skills"), "Claude")
 		scan(filepath.Join(data, "ClaudeCode", "skills"), "Claude")
-		scan(filepath.Join(data, "GenMate", "skills"), "GenMate")
+		genmate(filepath.Join(data, "GenMate"))
 		if programs := os.Getenv("ProgramFiles"); filepath.IsAbs(programs) {
 			scan(filepath.Join(programs, "ClaudeCode", "skills"), "Claude")
 		}
