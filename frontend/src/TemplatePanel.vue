@@ -142,8 +142,13 @@ async function move(id, offset, event) {
     </header>
     <div ref="list" class="scroll">
       <section class="source">
-        <p v-if="local">{{ topic ? '本专题模板 · 清空后继承上级' : '手动覆盖 · 不继承专题模板' }}</p>
-        <p v-else>{{ source ? `继承自专题：${source.title}` : '暂无可继承的专题模板' }}</p>
+        <p v-if="local && topic">本专题模板 · 清空后继承上级</p>
+        <p v-else-if="local">{{ ids.length ? '手动覆盖' : '手动清空' }} · 不继承上级模板</p>
+        <p v-else-if="source">
+          继承自{{ source.kind === 'task' ? '任务' : '专题' }}：{{ source.title }}
+          <span v-if="!source.templateIds?.length">（已手动清空）</span>
+        </p>
+        <p v-else>暂无可继承的上级模板</p>
         <p v-if="topic" class="note">下方仅编辑本专题选择，子任务默认使用最近一组模板。</p>
         <div v-else class="controls">
           <button v-if="local" @click="patch({ templateIds: [], templateOverride: false })">恢复继承</button>

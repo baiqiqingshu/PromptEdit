@@ -218,6 +218,7 @@ func render(text string, params map[string]string) string {
 
 func (s *State) compose(n Node) (string, error) {
 	ids := n.TemplateIDs
+	templatesResolved := n.TemplateOverride || len(ids) > 0
 	params := map[string]string{}
 	p := &n
 	for depth := 0; ; depth++ {
@@ -235,9 +236,10 @@ func (s *State) compose(n Node) (string, error) {
 			return "", errors.New("父节点不存在或层级循环")
 		}
 		p = &s.Nodes[i]
-		// 模板只从专题整组继承。
-		if p.Kind == "topic" && !n.TemplateOverride && len(ids) == 0 && len(p.TemplateIDs) > 0 {
+		// 模板取最近一组；父任务显式选空也停止继承，但参数继续向上查找。
+		if !templatesResolved && (p.Kind == "task" || p.Kind == "topic") {
 			ids = p.TemplateIDs
+			templatesResolved = len(ids) > 0 || (p.Kind == "task" && p.TemplateOverride)
 		}
 	}
 	if _, found := params["path"]; !found {

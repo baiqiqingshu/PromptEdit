@@ -9,9 +9,10 @@ function* lineage(nodes, node, includeSelf = true) {
 }
 
 export function templateSource(nodes, node) {
-  if (node?.kind === 'task' && (node.templateOverride || node.templateIds?.length)) return node
   for (const item of lineage(nodes, node)) {
-    if (item.kind === 'topic' && item.templateIds?.length) return item
+    // 任务手动清空也是一组明确的选择，子级不能越过它继续继承。
+    if (item.kind === 'task' && item.templateOverride === true) return item
+    if ((item.kind === 'task' || item.kind === 'topic') && item.templateIds?.length) return item
   }
   return null
 }
