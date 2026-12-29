@@ -21,11 +21,13 @@
   accent-color: var(--accent);
   --bar-height: 48px;
   --default-font: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  /* 未选用户字体时让此变量失效，源码和存储路径仍回退到各自的等宽字体。 */
+  --user-text-font: "PromptTree Backslash", var(--user-font);
   --body-leading: 1.5;
   --body-size: 13px;
   --ui-size: clamp(11px, var(--body-size), 15px);
   --compact-size: clamp(11px, var(--body-size) - 1px, 14px);
-  font: var(--ui-size)/1.4 var(--user-font, var(--default-font));
+  font: var(--ui-size)/1.4 "PromptTree Backslash", var(--user-font, var(--default-font));
   line-break: strict;
   -webkit-font-smoothing: antialiased;
 }
@@ -71,7 +73,6 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 #app .rich-body .format button { width: 25px; height: 25px; }
 #app .rich-body .scroll .tiptap {
   padding-block: 8px 12px;
-  font-family: "PromptTree Backslash", var(--user-font, var(--default-font));
   font-size: var(--body-size);
   line-height: var(--body-leading);
 }
@@ -80,7 +81,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 #app .rich-body .tiptap pre { margin-block: .25em; padding: 7px; }
 #app :is(.draft, .body-editor) textarea {
   min-width: 0;
-  font: var(--body-size)/var(--body-leading) var(--user-font, Consolas, monospace);
+  font: var(--body-size)/var(--body-leading) var(--user-text-font, Consolas, monospace);
   padding-block: 8px;
 }
 #app :is(.preview, .history) pre { font-size: var(--body-size); line-height: var(--body-leading); overflow-wrap: anywhere; }

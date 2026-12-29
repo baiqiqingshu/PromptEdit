@@ -28,6 +28,12 @@ const rootedPath = /^(?:[a-z]:[\\/]|\\\\|\/(?!\/)|\.{1,2}[\\/])[^\r\n]+/i
 // dotfiles such as skills\.system. Leave doubled escapes to Markdown.
 const segment = String.raw`[\p{L}\p{N}][\p{L}\p{N}_.-]*`
 const relativePath = new RegExp(String.raw`^${segment}\\${segment}(?:\\\.?${segment})+\\?(?=\r?\n|$)`, 'u')
+// Match only the drive path after a label, not quoted JSON or doubled separators.
+const drivePath = String.raw`[a-zA-Z]:(?:\\\.?${segment})+\\?(?![\\\p{L}\p{N}_.-])`
+const pathPrefix = String.raw`[\s:：=（(]`
+const inlinePath = new RegExp(`(?<=${pathPrefix})(${drivePath})`, 'u')
+const driveAtStart = new RegExp(`^${drivePath}`, 'u')
+const endsWithPrefix = new RegExp(`${pathPrefix}$`, 'u')
 function pathLine(text) {
   return text.match(rootedPath)?.[0] ?? text.match(relativePath)?.[0]
 }
@@ -48,9 +54,12 @@ const marked = new Marked({
   extensions: [{
     name: 'literalPath',
     level: 'inline',
+    // Stop Marked's text token before it consumes the drive and unescapes \.system.
+    start(src) { return src.search(/[a-zA-Z]:\\/) },
     tokenizer(src, tokens) {
-      if (tokens.length && tokens.at(-1).type !== 'br') return
-      const raw = pathLine(src)
+      const prev = tokens.at(-1)
+      const raw = !prev || prev.type === 'br' ? pathLine(src)
+        : endsWithPrefix.test(prev.raw) && src.match(driveAtStart)?.[0]
       if (raw) return { type: 'escape', raw, text: raw }
     }
   }]
@@ -66,8 +75,8 @@ const LiteralPath = Mark.create({
 function serialize(instance) {
   const doc = instance.getJSON()
   function prepareMarkdown(node) {
-    if (node.type === 'codeBlock') return
-    node.content?.forEach((child, i, siblings) => {
+    if (node.type === 'codeBlock' || !node.content) return
+    node.content = node.content.flatMap((child, i, siblings) => {
       if (child.type === 'listItem') {
         // Tiptap indents nested blocks, but not the opening paragraph.
         // Only add this level's marker width; parents supply outer indents.
@@ -78,12 +87,23 @@ function serialize(instance) {
           }
         })
       }
-      if (child.type !== 'text') return prepareMarkdown(child)
-      if (!child.marks && pathLine(child.text) &&
+      if (child.type !== 'text') {
+        prepareMarkdown(child)
+        return child
+      }
+      if (child.marks) return child
+      if (pathLine(child.text) &&
           (!i || siblings[i - 1].type === 'hardBreak') &&
           (i === siblings.length - 1 || siblings[i + 1].type === 'hardBreak')) {
         child.marks = [{ type: 'literalPath' }]
+        return child
       }
+      if (!child.text.includes(':\\')) return child
+      return child.text.split(inlinePath).flatMap((text, index) => {
+        if (!text) return []
+        return index % 2 ? { type: 'text', text, marks: [{ type: 'literalPath' }] }
+          : { type: 'text', text }
+      })
     })
   }
   prepareMarkdown(doc)

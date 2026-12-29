@@ -173,7 +173,7 @@ h2 svg, .note svg { color: var(--accent); }
 section, dialog { background: var(--paper); color: var(--ink); padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
 section + section { margin-top: 10px; }
 p { color: var(--muted); margin: 6px 0 0; overflow-wrap: anywhere; }
-.path { background: var(--panel); border-radius: 8px; color: var(--ink); padding: 6px 9px; user-select: text; font-family: var(--user-font, Consolas, "Microsoft YaHei UI", monospace); }
+.path { background: var(--panel); border-radius: 8px; color: var(--ink); padding: 6px 9px; user-select: text; font-family: var(--user-text-font, Consolas, "Microsoft YaHei UI", monospace); }
 .current { font-size: 13px; font-weight: 600; }
 .current svg { color: #d57b36; fill: var(--warm); }
 .row p { margin: 0; flex: 1; min-width: 0; }

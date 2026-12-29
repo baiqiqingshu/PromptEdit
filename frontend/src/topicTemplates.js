@@ -39,9 +39,18 @@ export function inheritedParams(nodes, node) {
   return collectParams(lineage(nodes, node, false))
 }
 
+function normalizePathLines(value) {
+  if (typeof value !== 'string' || !value.includes('\\\\')) return value
+  return value.replace(/[^\r\n\u2028\u2029]+/g, line => {
+    let path = line.replace(/^[ \t]+|(?<![ \t])[ \t]+$/g, '')
+    if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1)
+    return /^[A-Za-z]:\\[^<>:"|?*\p{Cc}]*$/u.test(path) ? line.replace(/\\{2,}/g, '\\') : line
+  })
+}
+
 export function replaceParams(text, params) {
   return text.replace(/\{\{([^{}\r\n]+)\}\}/g, (match, name) => {
     const key = name.trim()
-    return key && params.has(key) ? params.get(key) : match
+    return key && params.has(key) ? normalizePathLines(params.get(key)) : match
   })
 }

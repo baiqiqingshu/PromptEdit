@@ -185,13 +185,32 @@ func (n *Node) setParams(params map[string]string) error {
 	return nil
 }
 
-var placeholder = regexp.MustCompile(`\{\{[^{}\r\n]+\}\}`)
+var (
+	placeholder         = regexp.MustCompile(`\{\{[^{}\r\n]+\}\}`)
+	paramLine           = regexp.MustCompile(`[^\r\n\x{2028}\x{2029}]+`)
+	windowsDrivePath    = regexp.MustCompile(`^[A-Za-z]:\\[^<>:"|?*\p{Cc}]*$`)
+	repeatedBackslashes = regexp.MustCompile(`\\{2,}`)
+)
+
+func normalizeParamPath(line string) string {
+	path := strings.Trim(line, " \t")
+	if len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"' {
+		path = path[1 : len(path)-1]
+	}
+	if !windowsDrivePath.MatchString(path) {
+		return line
+	}
+	return repeatedBackslashes.ReplaceAllLiteralString(line, `\`)
+}
 
 func render(text string, params map[string]string) string {
 	return cleanText(placeholder.ReplaceAllStringFunc(text, func(match string) string {
 		key := strings.TrimSpace(match[2 : len(match)-2])
 		if value, ok := params[key]; key != "" && ok {
-			return value
+			if !strings.Contains(value, `\\`) {
+				return value
+			}
+			return paramLine.ReplaceAllStringFunc(value, normalizeParamPath)
 		}
 		return match
 	}))
