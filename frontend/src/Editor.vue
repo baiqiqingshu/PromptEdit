@@ -16,6 +16,7 @@ import { pasteImages } from './imagePaste.js'
 import { cleanClipboard as clean } from './orderedPrompt.js'
 import { effectiveIds } from './topicTemplates.js'
 import { matchTaskShortcut, shortcutTitle } from './taskShortcuts.js'
+import { isDateShortcut } from './dateShortcut.js'
 
 defineEmits(['templates'])
 const { state, selected, select, patch, run, flush, notify } = inject('workspace')
@@ -277,6 +278,8 @@ function shortcut(event) {
       document.querySelector('dialog[open], [aria-modal="true"]') ||
       (event.target !== document.body && !root.value.contains(event.target)) ||
       event.target.closest?.('.templates, .tags input')) return
+  if (isDateShortcut(event) && (event.target.isContentEditable ||
+      event.target.matches?.('input:read-write, textarea:read-write'))) return
   const type = matchTaskShortcut(event)
   if (!type) return
   event.preventDefault()

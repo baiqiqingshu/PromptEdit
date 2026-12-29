@@ -16,6 +16,7 @@ import {
 } from 'lucide-vue-next'
 import { ImagePathDecoration } from './imagePathDecoration.js'
 import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
+import { isDateShortcut, localDate } from './dateShortcut.js'
 import { cleanClipboard, normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 
 const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
@@ -243,7 +244,12 @@ const editor = useEditor({
     Markdown.configure({ marked })
   ],
   editorProps: {
-    handleKeyDown: (_, event) => codeBlockKey(event, insertCodeBlock),
+    handleKeyDown(view, event) {
+      if (!isDateShortcut(event)) return codeBlockKey(event, insertCodeBlock)
+      if (!view.editable || view.composing) return false
+      view.dispatch(closeHistory(view.state.tr.insertText(localDate())).scrollIntoView())
+      return true
+    },
     attributes: { 'aria-label': '任务正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' },
     handleDOMEvents: {
       click(_, event) {

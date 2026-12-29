@@ -27,17 +27,21 @@ function read() {
 
 function close() {
   clearTimeout(timer)
+  timer = undefined
   token.value = null
+}
+
+function refresh() {
+  close()
+  active.value = 0
+  token.value = read()
 }
 
 function input(event) {
   close()
   if (event.isComposing || event.inputType === 'insertFromPaste' || event.inputType === 'insertFromDrop') return
   // Wait for ProseMirror to consume the DOM mutation, including IME commit.
-  timer = setTimeout(() => {
-    active.value = 0
-    token.value = read()
-  }, 0)
+  timer = setTimeout(refresh, 0)
 }
 
 function validate() {
@@ -77,15 +81,19 @@ function choose(skill) {
 }
 
 function keydown(event) {
-  if (!token.value || event.isComposing || event.keyCode === 229 ||
+  if (event.isComposing || event.keyCode === 229 ||
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+  if (event.key === 'Tab' && timer !== undefined) refresh()
+  if (!token.value) return
   const count = matches.value.length
-  if (event.key !== 'Escape' && (!count || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key))) return
+  const confirm = event.key === 'Enter' || event.key === 'Tab'
+  if (!confirm && !['ArrowDown', 'ArrowUp', 'Escape'].includes(event.key)) return
+  if (!count && event.key !== 'Escape') return
   if (!validate()) return
   event.preventDefault()
   event.stopPropagation()
   if (event.key === 'Escape') return close()
-  if (event.key === 'Enter') return choose(matches.value[active.value])
+  if (confirm) return choose(matches.value[active.value])
   active.value = (active.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count
   nextTick(() => menu.value?.children[active.value]?.scrollIntoView({ block: 'nearest' }))
 }
