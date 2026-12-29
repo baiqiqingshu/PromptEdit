@@ -32,7 +32,9 @@ function collectParams(chain) {
 }
 
 export function effectiveParams(nodes, node) {
-  return collectParams(lineage(nodes, node))
+  const params = collectParams(lineage(nodes, node))
+  if (!params.has('path')) params.set('path', '')
+  return params
 }
 
 export function inheritedParams(nodes, node) {

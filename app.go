@@ -93,6 +93,12 @@ func (a *App) PickDirectory() (string, error) {
 	})
 }
 
+func (a *App) PickProjectDirectory() (string, error) {
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择项目文件夹",
+	})
+}
+
 func (a *App) OpenStorage() error {
 	a.storageMu.Lock()
 	defer a.storageMu.Unlock()

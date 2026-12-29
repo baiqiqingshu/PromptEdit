@@ -54,7 +54,7 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 | 新建专题 | `{"op":"create","kind":"topic","parentId":"","title":"研究"}` | 空父 ID 表示根；专题只能放在根或其他专题下。标题可省略，返回 `id`。 |
 | 新建任务 | `{"op":"create","kind":"task","parentId":"专题ID","title":"周报"}` | 根任务使用空父 ID。标题可省略，返回 `id`。 |
 | 编辑节点 | `{"op":"update","id":"节点ID","title":"新标题","body":"正文","tags":["周报"],"templateIds":["模板ID"]}` | 只传要修改的字段。专题正文是说明，专题模板供下属任务继承。数组传完整新值，`[]` 清空。 |
-| 任务属性或专题参数 | `{"op":"update","id":"节点ID","params":{"projectPath":"D:\\Site"}}` | 传完整的本级键值对象，`{}` 清空本级并恢复继承。模板和正文用 `{{projectPath}}` 引用。 |
+| 任务属性或专题参数 | `{"op":"update","id":"节点ID","params":{"path":"D:\\Site"}}` | 传完整的本级键值对象，先保留其他已有键。固定项目路径用 `{{path}}` 引用，未设置时继承，最终默认为空。 |
 | 任务模板继承 | `{"op":"update","id":"任务ID","templateIds":[],"templateOverride":false}` | 恢复继承。若明确不使用任何模板，将 `templateOverride` 设为 `true` 并传空数组。 |
 | 移动或排序 | `{"op":"move","id":"节点ID","parentId":"目标父ID","beforeId":"下一兄弟ID"}` | 必须显式传 `parentId`，根目录用 `""`。省略 `beforeId` 或传 `""` 追加到末尾。 |
 | 删除节点 | `{"op":"delete","id":"节点ID"}` | 只允许删除叶节点，同时删除该任务全部历史，先确认目标，不自动递归删除。 |
@@ -121,7 +121,7 @@ $r = Invoke-PromptTree @{ op='deleteMany'; ids=@('专题ID','子专题ID','任�
 
 ## 模板拼接
 
-任务有本地模板或 `templateOverride` 为真时使用本地选择，否则沿父链跳过任务，使用最近一个 `templateIds` 非空的专题，不叠加。`params` 则从当前任务开始，沿父链查找父任务和专题，按键就近覆盖，空字符串也会覆盖上级。未定义的 `{{参数名}}` 原样保留。需要确认实际输出时使用 `preview`，不要仅根据任务的 `templateIds` 推断。
+任务有本地模板或 `templateOverride` 为真时使用本地选择，否则沿父链跳过任务，使用最近一个 `templateIds` 非空的专题，不叠加。`params` 则从当前任务开始，沿父链查找父任务和专题，按键就近覆盖，空字符串也会覆盖上级。恢复继承时从本级对象移除对应键，`{}` 会清空本级所有键。除内置 `path` 外，未定义的 `{{参数名}}` 原样保留。需要确认实际输出时使用 `preview`，不要仅根据任务的 `templateIds` 推断。
 
 `preview` 和 `snapshot` 清理首尾空白和不换行空格实体，跳过空白内容。先按顺序放模板，再放正文，段间插入两个 LF（`\n\n`）。预览不写历史。
 

@@ -240,6 +240,9 @@ func (s *State) compose(n Node) (string, error) {
 			ids = p.TemplateIDs
 		}
 	}
+	if _, found := params["path"]; !found {
+		params["path"] = ""
+	}
 	parts := make([]string, 0, len(ids)+1)
 	for _, id := range ids {
 		body, err := s.templateBody(id)
