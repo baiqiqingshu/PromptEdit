@@ -59,6 +59,7 @@ func (a *App) shutdown(context.Context) {
 	if cancel != nil {
 		cancel()
 	}
+	a.stopBackups()
 }
 
 func sameWorkspace(current, requested string) bool {

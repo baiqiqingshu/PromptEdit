@@ -118,6 +118,35 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 #app .manager .modes button { height: 24px; }
 #app .body-editor :is(.format,.scroll,textarea) { padding-inline: 9px; }
 
+/* Windows 窗口按钮覆盖首行右端；只命中页面直属标题行，不包含预览等弹窗。 */
+#app > .workspace.frameless { --window-controls-width: 138px; }
+#app > .workspace.frameless > :is(.editor, .topic, .settings) > header,
+#app > .workspace.frameless > .manager > .workspace > header {
+  padding-right: calc(var(--window-controls-width) + 14px);
+  --wails-draggable: drag;
+  user-select: none;
+}
+#app > .workspace.frameless > .editor > header .path { overflow: hidden; }
+#app > .workspace.frameless > .editor > header .tools { flex: none; }
+#app > .workspace.frameless > .sidebar-slot > .sidebar > header,
+#app > .workspace.frameless > .manager > aside > .library {
+  --wails-draggable: drag;
+  user-select: none;
+}
+
+/* 空态没有标题栏，保留顶部空间，允许从空白背景拖动。 */
+#app > .workspace.frameless > .pane.empty {
+  padding-top: var(--bar-height);
+  --wails-draggable: drag;
+}
+#app > .workspace.frameless > .pane.empty > *,
+#app > .workspace.frameless :is(
+  .editor > header, .topic > header, .settings > header,
+  .manager > .workspace > header, .manager > aside > .library, .sidebar-slot > .sidebar > header
+) :is(button, a, input, textarea, select, label, svg, [contenteditable], [role="button"]) {
+  --wails-draggable: no-drag;
+}
+
 #app .history header { height: var(--bar-height); padding-inline: 12px; }
 #app .history button { min-height: 28px; padding: 4px 8px; }
 #app .history aside button { padding-block: 7px; }

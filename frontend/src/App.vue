@@ -7,9 +7,21 @@ import Topic from './Topic.vue'
 import TemplateManager from './TemplateManager.vue'
 import StorageSettings from './StorageSettings.vue'
 import ImagePreview from './ImagePreview.vue'
+import WindowControls from './WindowControls.vue'
 import { useWorkspace } from './workspace.js'
 import { useTemplateTree } from './templateTree.js'
 import './style.css'
+
+const frameless = /^Win/i.test(navigator.platform)
+
+function onWorkspaceDoubleClick(event) {
+  const target = event.target
+  if (!frameless || event.defaultPrevented || !(target instanceof Element)) return
+  if (target.closest('button, a, input, textarea, select, label, svg, [contenteditable], [role="button"]')) return
+  if (getComputedStyle(target).getPropertyValue('--wails-draggable').trim() === 'drag') {
+    window.runtime?.WindowToggleMaximise?.()
+  }
+}
 
 const page = ref('')
 const fontKey = 'prompttree.font'
@@ -116,7 +128,7 @@ async function windowCommand({ token, op, id }) {
 }
 
 let unsubscribe
-onMounted(() => { unsubscribe = window.runtime?.EventsOn('window-command', windowCommand) })
+onMounted(() => { unsubscribe = window.runtime?.EventsOn?.('window-command', windowCommand) })
 onUnmounted(() => unsubscribe?.())
 
 async function openPage(name) {
@@ -175,7 +187,8 @@ async function create(kind, options) {
 </script>
 
 <template>
-  <div class="workspace" :inert="opening || closing || !!conflict"
+  <div class="workspace" :class="{ frameless }" :inert="opening || closing || !!conflict"
+    @dblclick="onWorkspaceDoubleClick"
     @compositionstart.capture="composing = true" @compositionend.capture="composing = false"
     @focusout.capture="composing = false">
     <div v-show="!page" class="sidebar-slot">
@@ -200,6 +213,7 @@ async function create(kind, options) {
       <p v-else>{{ error ? '工作区暂时无法打开' : '正在打开工作区…' }}</p>
     </main>
   </div>
+  <WindowControls v-if="frameless" />
   <div v-if="conflict" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title"
     aria-describedby="conflict-description" class="veil">
     <section>

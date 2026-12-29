@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"log"
+	"runtime"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -16,6 +17,7 @@ func main() {
 	app := &App{}
 	err := wails.Run(&options.App{
 		Title:     "PromptTree",
+		Frameless: runtime.GOOS == "windows",
 		Width:     1360,
 		Height:    880,
 		MinWidth:  1080,

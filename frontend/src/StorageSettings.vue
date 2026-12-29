@@ -3,6 +3,7 @@ import { computed, inject, onMounted, ref } from 'vue'
 import { ArrowLeft, ArrowRightLeft, Database, Folder, FolderOpen, HardDrive, Info, Lock, Usb } from 'lucide-vue-next'
 import FontPicker from './FontPicker.vue'
 import TaskShortcuts from './TaskShortcuts.vue'
+import BackupSettings from './BackupSettings.vue'
 
 const emit = defineEmits(['close'])
 const font = defineModel('font', { type: String, required: true })
@@ -102,6 +103,7 @@ function apply() {
           <p class="path current"><Folder :size="17" />{{ info.dir }}</p>
           <p v-if="locked" class="note"><Lock :size="16" /> 存储位置已由 PROMPTTREE_HOME 锁定。请取消该环境变量并重启应用后再更改。</p>
         </section>
+        <BackupSettings v-model:busy="busy" />
         <section v-if="!locked">
           <fieldset :disabled="busy" @change="error = ''">
             <legend>存储位置</legend>

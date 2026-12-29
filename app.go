@@ -22,6 +22,12 @@ type App struct {
 	location    store.Location
 	locationErr error
 	windows     windowCommands
+
+	backupMu     sync.Mutex
+	backupCtx    context.Context
+	backupCancel context.CancelFunc
+	backupWake   chan struct{}
+	backupDone   chan struct{}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -30,6 +36,7 @@ func (a *App) startup(ctx context.Context) {
 	a.location, a.locationErr = store.ResolveLocation()
 	a.windows.gate = make(chan struct{}, 1)
 	a.storageMu.Unlock()
+	a.startBackups(ctx)
 	a.startWindowCommands(ctx)
 }
 
@@ -65,6 +72,8 @@ func (a *App) StorageInfo() (store.Location, error) {
 }
 
 func (a *App) ChangeStorage(mode, dir string, copyCurrent bool) (store.Location, error) {
+	a.backupMu.Lock()
+	defer a.backupMu.Unlock()
 	a.storageMu.Lock()
 	defer a.storageMu.Unlock()
 	// Never wait for a frontend acknowledgement while holding storageMu:
@@ -84,6 +93,7 @@ func (a *App) ChangeStorage(mode, dir string, copyCurrent bool) (store.Location,
 	}
 	a.location = next
 	a.locationErr = nil
+	a.wakeBackup()
 	return next, nil
 }
 
