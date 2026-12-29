@@ -4,7 +4,7 @@ import TemplatePanel from './TemplatePanel.vue'
 import TopicParams from './TopicParams.vue'
 import { ChevronRight, Clock3, FileText, Folder, FolderOpen, FolderPlus, GitFork, ListTree, Pencil, Plus, Tags } from 'lucide-vue-next'
 
-const { state, selected, select, run, patch } = inject('workspace')
+const { state, selected, select, createNode, patch } = inject('workspace')
 const creating = ref(false)
 const ancestors = computed(() => {
   const nodes = new Map(state.value.nodes.map(n => [n.id, n]))
@@ -40,8 +40,7 @@ async function create(kind) {
   if (creating.value) return
   creating.value = true
   try {
-    const { id } = await run({ op: 'create', kind, parentId: selected.value?.id || '' })
-    await select(id)
+    await createNode(kind, selected.value?.id)
   } catch { /* App 已提示 */ }
   finally { creating.value = false }
 }

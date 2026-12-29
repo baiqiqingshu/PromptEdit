@@ -59,6 +59,7 @@ type request struct {
 	Kind             string            `json:"kind"`
 	ParentID         *string           `json:"parentId"`
 	BeforeID         string            `json:"beforeId"`
+	AfterID          string            `json:"afterId"`
 	Title            *string           `json:"title"`
 	Body             *string           `json:"body"`
 	Tags             []string          `json:"tags"`
@@ -320,6 +321,14 @@ func (s *State) apply(q request, out *response) error {
 		n := Node{ID: id, Kind: q.Kind, Title: title, Tags: []string{}, TemplateIDs: []string{}, UpdatedAt: now()}
 		if n.Kind == "topic" {
 			n.Params = map[string]string{}
+			if q.TemplateIDs != nil {
+				for _, templateID := range q.TemplateIDs {
+					if _, err := s.templateBody(templateID); err != nil {
+						return err
+					}
+				}
+				n.TemplateIDs = q.TemplateIDs
+			}
 		}
 		if q.ParentID != nil {
 			n.ParentID = *q.ParentID
@@ -330,6 +339,8 @@ func (s *State) apply(q request, out *response) error {
 		s.Nodes = append(s.Nodes, n)
 		out.ID = id
 		return nil
+	case "moveTemplate":
+		return s.moveTemplate(q, out)
 	case "template", "deleteTemplate":
 		return s.editTemplate(q, out)
 	case "deleteHistory":
@@ -487,6 +498,19 @@ func (s *State) editTemplate(q request, out *response) error {
 	if q.ParentID != nil {
 		t.ParentID = *q.ParentID
 	}
+	if err := s.validateTemplateParent(t); err != nil {
+		return err
+	}
+	if i < 0 {
+		s.Templates = append(s.Templates, t)
+	} else {
+		s.Templates[i] = t
+	}
+	out.ID = t.ID
+	return nil
+}
+
+func (s *State) validateTemplateParent(t Template) error {
 	parent := t.ParentID
 	for depth := 0; parent != ""; depth++ {
 		if parent == t.ID || depth >= len(s.Templates) {
@@ -498,11 +522,46 @@ func (s *State) editTemplate(q request, out *response) error {
 		}
 		parent = s.Templates[j].ParentID
 	}
+	return nil
+}
+
+func (s *State) moveTemplate(q request, out *response) error {
+	i := s.templateIndex(q.ID)
 	if i < 0 {
-		s.Templates = append(s.Templates, t)
-	} else {
-		s.Templates[i] = t
+		return errors.New("模板不存在")
 	}
+	if q.ParentID == nil || (q.BeforeID != "" && q.AfterID != "") {
+		return errors.New("请指定目标目录和至多一个排序位置")
+	}
+	t := s.Templates[i]
+	t.ParentID = *q.ParentID
+	if err := s.validateTemplateParent(t); err != nil {
+		return err
+	}
+
+	// 模板数组的相对顺序即各目录内的组内顺序，无锚点时追加到末尾。
+	pos := len(s.Templates)
+	anchor := q.BeforeID
+	if q.AfterID != "" {
+		anchor = q.AfterID
+	}
+	if anchor != "" {
+		pos = s.templateIndex(anchor)
+		if pos < 0 || pos == i || s.Templates[pos].ParentID != t.ParentID ||
+			(s.Templates[pos].Kind == "folder") != (t.Kind == "folder") {
+			return errors.New("排序目标必须是同一目录下的其他同类项")
+		}
+		if q.AfterID != "" {
+			pos++
+		}
+	}
+	if pos > i {
+		pos--
+		copy(s.Templates[i:pos], s.Templates[i+1:pos+1])
+	} else {
+		copy(s.Templates[pos+1:i+1], s.Templates[pos:i])
+	}
+	s.Templates[pos] = t
 	out.ID = t.ID
 	return nil
 }

@@ -14,7 +14,7 @@ import {
 } from 'lucide-vue-next'
 
 defineEmits(['templates', 'storage'])
-const { state, selected, select, run, flush } = inject('workspace')
+const { state, selected, select, run, createNode, flush } = inject('workspace')
 const nodes = computed(() => state.value.nodes)
 const byId = computed(() => new Map(nodes.value.map(n => [n.id, n])))
 const children = computed(() => {
@@ -298,9 +298,8 @@ async function create(kind, parentId = '') {
   if (busy.value) return
   busy.value = true
   try {
-    const { id } = await run({ op: 'create', kind, parentId })
+    await createNode(kind, parentId)
     reset()
-    await select(id)
   } catch { /* App 已提示 */ }
   finally { busy.value = false }
 }
@@ -406,6 +405,8 @@ async function submit() {
         </button>
         <div v-if="!multi" class="actions">
           <button title="新建子任务" @click="create('task', node.id)"><Plus :size="15" /></button>
+          <button v-if="node.kind === 'topic'" title="新建子专题" aria-label="新建子专题"
+            @click="create('topic', node.id)"><FolderPlus :size="15" /></button>
           <button title="更多操作" @click="menu($event, node)"><Ellipsis :size="16" /></button>
         </div>
       </div>

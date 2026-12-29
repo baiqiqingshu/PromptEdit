@@ -4,10 +4,10 @@ import { ArrowLeft, Code2, FileText, Layers, Link2, PenLine, Plus, Save, Search,
 import RichBody from './RichBody.vue'
 import ImageLinks from './ImageLinks.vue'
 import { pasteImages } from './imagePaste.js'
-import { ChevronRight, Folder, FolderPlus } from 'lucide-vue-next'
-import { useTemplateTree } from './templateTree.js'
+import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-vue-next'
+import { templateMoveRequest, useTemplateTree } from './templateTree.js'
 
-const emit = defineEmits(['close', 'dirty'])
+const emit = defineEmits(['close', 'dirty', 'createTopic'])
 const { state, run, notify } = inject('workspace')
 const titleField = ref(null)
 const rich = ref(null)
@@ -128,6 +128,10 @@ async function close() {
   if (await requestClose()) emit('close')
 }
 
+async function createTopic(item) {
+  if (await requestClose()) emit('createTopic', item.id)
+}
+
 function shortcut(event) {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
   event.preventDefault()
@@ -191,7 +195,11 @@ async function removeTemplate(item) {
 
 const dragType = 'application/x-prompttree-template'
 const dragging = ref(null)
-const dropTarget = ref(null) // 空字符串表示根目录，null 表示无落点。
+const dropTarget = ref(null)
+const inside = computed(() => {
+  const move = dropTarget.value
+  return move && !move.beforeId && !move.afterId ? move.parentId : null
+})
 let expandTimer
 
 function startDrag(event, item) {
@@ -202,13 +210,15 @@ function startDrag(event, item) {
   }
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData(dragType, item.id)
-  dragging.value = { id: item.id, parent: item.parentId || '', revision: state.value.revision }
+  dragging.value = { id: item.id, kind: item.kind, parentId: item.parentId, revision: state.value.revision }
 }
 
-function highlight(id) {
-  if (dropTarget.value === id) return
+function highlight(move) {
+  const previous = inside.value
+  dropTarget.value = move
+  const id = inside.value
+  if (previous === id) return
   clearTimeout(expandTimer)
-  dropTarget.value = id
   if (id && collapsed.value.has(id) && !search.value.trim()) {
     expandTimer = setTimeout(() => collapsed.value.delete(id), 500)
   }
@@ -229,23 +239,22 @@ async function handleDrag(event, target) {
   const source = dragging.value
   if (!source || !event.dataTransfer.types.includes(dragType)) return
   event.preventDefault()
-  const destination = target?.id ?? ''
-  if (busy.value || (source.id === original.value?.id && (dirty.value || changed.value)) ||
-      destination === source.parent || destination === source.id ||
-      (target && (target.kind !== 'folder' || target.ancestors.some(a => a.id === source.id)))) {
+  const move = templateMoveRequest(event, source, target)
+  if (!move || busy.value || (source.id === original.value?.id && (dirty.value || changed.value))) {
     highlight(null)
     event.dataTransfer.dropEffect = 'none'
     return
   }
   event.dataTransfer.dropEffect = 'move'
-  if (event.type === 'dragover') return highlight(destination)
+  if (event.type === 'dragover') return highlight(move)
   endDrag()
   busy.value = true
   try {
-    await run({ op: 'template', id: source.id, parentId: destination }, source.revision)
+    await run(move, source.revision)
     reveal(source.id)
     if (original.value?.id === source.id) edit(latest.value)
-    notify(`已移动到${target ? path(target) : '根目录'}`)
+    const side = move.beforeId ? '之前' : move.afterId ? '之后' : ''
+    notify(`已移动到${target ? path(target) : '根目录'}${side}`)
   } catch {
     // run 已提示错误，保留当前草稿。
   } finally {
@@ -266,7 +275,7 @@ async function handleDrag(event, target) {
             <Search :size="16" />
             <input v-model="search" type="search" placeholder="搜索名称或内容" aria-label="搜索模板" />
           </label>
-          <div class="caption" :class="{ inside: dropTarget === '' }"
+          <div class="caption" :class="{ inside: inside === '' }"
             @dragover="handleDrag($event)" @drop="handleDrag($event)" @dragleave="leaveTarget">
             <strong>{{ dragging ? '拖到此处移至根级' : search.trim() ? '搜索结果' : '模板与目录' }}</strong>
             <span v-if="!dragging">{{ search.trim() ? results.length : rows.length }}</span>
@@ -275,7 +284,8 @@ async function handleDrag(event, target) {
           </div>
           <div class="list" @dragover.self="handleDrag($event)" @drop.self="handleDrag($event)" @dragleave="leaveTarget">
             <div v-for="item in results" :key="item.id" class="entry"
-              :class="{ current: original?.id === item.id, dragging: dragging?.id === item.id, inside: dropTarget === item.id }"
+              :class="{ current: original?.id === item.id, dragging: dragging?.id === item.id, inside: inside === item.id,
+                before: dropTarget?.beforeId === item.id, after: dropTarget?.afterId === item.id }"
               :style="{ '--indent': (search.trim() ? 0 : Math.min(item.ancestors.length, 10) * 11) + 'px' }"
               :draggable="!busy" @dragstart="startDrag($event, item)" @dragend="endDrag" @dragleave="leaveTarget"
               @dragover="handleDrag($event, item)" @drop="handleDrag($event, item)">
@@ -290,7 +300,9 @@ async function handleDrag(event, target) {
                 :disabled="busy" @click="choose(null, false, item.kind === 'folder' ? item.id : item.parentId)"><Plus :size="15" /></button>
               <button class="quick" :title="item.kind === 'folder' ? '新建子目录' : '新建同级目录'"
                 :disabled="busy" @click="choose(null, true, item.kind === 'folder' ? item.id : item.parentId)"><FolderPlus :size="15" /></button>
-              <button v-if="item.kind !== 'folder'" class="quick remove" title="删除模板"
+              <button v-if="item.kind === 'folder'" class="quick" title="从该目录创建专题" aria-label="从该目录创建专题"
+                :disabled="busy" @click="createTopic(item)"><ListPlus :size="15" /></button>
+              <button v-else class="quick remove" title="删除模板"
                 :disabled="busy || (original?.id === item.id && changed)" @click="removeTemplate(item)"><Trash2 :size="14" /></button>
             </div>
             <p v-if="!results.length">{{ templates.length ? '未找到匹配的模板' : '暂无模板' }}</p>
@@ -327,7 +339,7 @@ async function handleDrag(event, target) {
               <option v-for="d in destinations" :key="d.id" :value="d.id">{{ path(d) }}</option>
             </select>
           </label>
-          <p v-if="folder">保存后，可用目录右侧的按钮添加模板或子目录。拖到其他目录或顶部根级区域可移动整个目录。</p>
+          <p v-if="folder">拖到同类项的上、下边缘可排序，拖到目录中部可移入，拖到顶部可移至根级。目录右侧可添加模板、子目录或创建专题。</p>
           <template v-else>
           <div class="body-heading">
             <span id="body-label">模板内容</span>
@@ -400,6 +412,8 @@ aside {
 .entry.current::after { background: var(--accent); }
 .entry.dragging { opacity: .45; }
 .entry.inside::after, .caption.inside { background: #29437b; outline: 2px solid var(--warm); }
+.entry.before::after { box-shadow: inset 0 2px var(--warm); border-radius: 0; }
+.entry.after::after { box-shadow: inset 0 -2px var(--warm); border-radius: 0; }
 .entry .fold { width: 16px; }
 .fold[aria-expanded=true] svg { transform: rotate(90deg); }
 .entry .item { flex: 1; min-width: 0; justify-content: flex-start; height: 100%; gap: 5px; }

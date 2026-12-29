@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { Clock3, History, Search, X } from 'lucide-vue-next'
 import HistoryVersion from './HistoryVersion.vue'
 
@@ -8,6 +8,8 @@ const { state, selected, flush, run, notify } = inject('workspace')
 const rootId = selected.value.id
 const descendants = ref(false)
 const query = ref('')
+const field = ref('all')
+const fields = { all: '全部', title: '标题', body: '正文', text: '拼接快照', tags: '标签' }
 const keyword = computed(() => query.value.trim().toLowerCase())
 const timeline = ref(null)
 const deleting = ref(false)
@@ -26,14 +28,28 @@ const scopedRecords = computed(() => {
   return state.value.history.filter(item => ids.has(item.nodeId))
     .sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt))
 })
-const records = computed(() => keyword.value
-  ? scopedRecords.value.filter(item => item.tags?.some(tag => tag.toLowerCase().includes(keyword.value)))
-  : scopedRecords.value)
+const matches = value => value?.toLowerCase().includes(keyword.value)
+const records = computed(() => {
+  if (!keyword.value) return scopedRecords.value
+  return scopedRecords.value.filter(item => {
+    if (field.value === 'tags') return item.tags?.some(matches)
+    if (field.value !== 'all') return matches(item[field.value])
+    return matches(item.title) || item.tags?.some(matches) || matches(item.body) || matches(item.text)
+  })
+})
+
+function preferSnapshot(item) {
+  return field.value === 'text' || (field.value === 'all' && !!keyword.value &&
+    !matches(item.body) && !!matches(item.text))
+}
 
 function filterTag(tag) {
+  field.value = tag ? 'tags' : 'all'
   query.value = tag
-  if (timeline.value) timeline.value.scrollTop = 0
 }
+watch([keyword, field, descendants], () => {
+  if (timeline.value) timeline.value.scrollTop = 0
+})
 
 async function deleteHistory(item) {
   if (deleting.value) return
@@ -64,14 +80,17 @@ async function deleteHistory(item) {
       <History :size="16" /><strong>版本历史 · {{ records.length }}</strong>
       <div class="search">
         <Search :size="14" />
-        <input v-model="query" aria-label="搜索版本标签" placeholder="搜索版本标签" />
-        <button v-if="query" aria-label="清空标签搜索" title="清空搜索" @click="filterTag('')"><X :size="14" /></button>
+        <select v-model="field" aria-label="历史搜索范围">
+          <option v-for="(name, key) in fields" :key="key" :value="key">{{ name }}</option>
+        </select>
+        <input v-model="query" aria-label="搜索历史版本" placeholder="搜索历史版本" />
+        <button v-if="query" aria-label="清空搜索" title="清空搜索" @click="filterTag('')"><X :size="14" /></button>
       </div>
       <label><input v-model="descendants" type="checkbox" />包含子任务</label>
       <button aria-label="关闭历史" title="返回正文" @click="emit('close')"><X :size="16" /></button>
     </header>
-    <div v-if="!records.length && keyword" class="empty">
-      <Search :size="24" /><strong>没有匹配标签的版本</strong>
+    <div v-if="scopedRecords.length && !records.length" class="empty">
+      <Search :size="24" /><strong>没有匹配的版本</strong>
       <button @click="filterTag('')">清空搜索</button>
     </div>
     <div v-else-if="!records.length" class="empty">
@@ -79,7 +98,7 @@ async function deleteHistory(item) {
       复制内容或点击「存版本」即可保留快照
     </div>
     <div v-else ref="timeline" class="timeline" aria-label="历史时间线" tabindex="0">
-      <HistoryVersion v-for="item in records" :key="item.id" :item="item"
+      <HistoryVersion v-for="item in records" :key="item.id" :item="item" :prefer-snapshot="preferSnapshot(item)"
         :deleting="deleting" @filter="filterTag" @delete="deleteHistory(item)"
         :child="item.nodeId !== rootId" @copy="emit('copy', item.body)" @apply="emit('apply', item)" />
     </div>
@@ -93,10 +112,11 @@ header, label, button { display: flex; align-items: center; gap: 6px; }
 header { flex: none; color: var(--muted); flex-wrap: wrap; min-height: fit-content; }
 strong { color: var(--ink); }
 .search {
-  display: flex; align-items: center; gap: 4px; flex: 1 1 140px; max-width: 260px;
+  display: flex; align-items: center; gap: 4px; flex: 1 1 210px; max-width: 300px;
   border: 1px solid var(--line); border-radius: 6px; padding-left: 6px; min-height: 28px;
 }
 .search:focus-within { border-color: var(--accent); }
+.search select { color: var(--ink); background: transparent; border: none; cursor: pointer; }
 .search input { flex: 1; min-width: 0; border: none; outline: none; color: var(--ink); background: transparent; }
 label { margin-left: auto; cursor: pointer; }
 button:hover { background: var(--soft); color: var(--accent); border-radius: 6px; }

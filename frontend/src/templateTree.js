@@ -1,5 +1,24 @@
 import { computed, ref } from 'vue'
 
+// 目录中部用于移入，上下边缘用于目录排序。普通模板只能与普通模板排序。
+export function templateMoveRequest(event, source, target) {
+  const move = { op: 'moveTemplate', id: source.id, parentId: target?.id ?? '' }
+  if (target) {
+    if (target.id === source.id || target.ancestors.some(a => a.id === source.id)) return null
+    const folder = target.kind === 'folder'
+    if (folder === (source.kind === 'folder')) {
+      const { top, height } = event.currentTarget.getBoundingClientRect()
+      const ratio = (event.clientY - top) / height
+      if (!folder || ratio < 0.3 || ratio > 0.7) {
+        move.parentId = target.parentId || ''
+        move[ratio < 0.5 ? 'beforeId' : 'afterId'] = target.id
+        return move
+      }
+    } else if (!folder) return null
+  }
+  return move.parentId === (source.parentId || '') ? null : move
+}
+
 export function useTemplateTree(templates) {
   const collapsed = ref(new Set())
   const rows = computed(() => {

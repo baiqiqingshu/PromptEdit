@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, GitFork, Save, X } from 'lucide-vue-next'
 import Sidebar from './Sidebar.vue'
 import Editor from './Editor.vue'
@@ -8,6 +8,7 @@ import TemplateManager from './TemplateManager.vue'
 import StorageSettings from './StorageSettings.vue'
 import ImagePreview from './ImagePreview.vue'
 import { useWorkspace } from './workspace.js'
+import { useTemplateTree } from './templateTree.js'
 import './style.css'
 
 const page = ref('')
@@ -46,7 +47,8 @@ const editorRef = ref(null)
 const templateManager = ref(null)
 const { workspace, ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty } =
   useWorkspace(confirmClose)
-const { selected, run, select, flush } = workspace
+const { state, selected, createNode, select, flush } = workspace
+const { rows: templateRows } = useTemplateTree(computed(() => state.value.templates))
 provide('workspace', workspace)
 const creating = ref(false)
 let composing = false
@@ -142,11 +144,28 @@ async function confirmClose() {
   return true
 }
 
-async function create(kind) {
+function createTopic(folderId) {
+  const folder = templateRows.value.find(item => item.id === folderId && item.kind === 'folder')
+  if (!folder) {
+    error.value = '模板目录已不存在，请刷新后重试'
+    return
+  }
+  const templateIds = templateRows.value
+    .filter(item => item.kind !== 'folder' && item.ancestors.some(parent => parent.id === folderId))
+    .map(item => item.id)
+  return create('topic', { title: folder.title, templateIds, revision: state.value.revision })
+}
+
+async function create(kind, options) {
+  if (creating.value || opening.value || closing.value) return
   creating.value = true
   try {
-    const { id } = await run({ op: 'create', kind, parentId: '' })
-    await select(id)
+    await createNode(kind, '', options)
+    if (options) {
+      closePage()
+      await nextTick()
+      await sidebarRef.value?.revealCurrent()
+    }
   } catch {
     // The request queue displays the error.
   } finally {
@@ -163,7 +182,7 @@ async function create(kind) {
       <Sidebar ref="sidebarRef" @templates="openPage('templates')" @storage="openPage('storage')" />
     </div>
     <TemplateManager v-if="page === 'templates'" ref="templateManager" class="pane"
-      @dirty="setTemplateDirty" @close="closePage" />
+      :inert="creating" @dirty="setTemplateDirty" @close="closePage" @create-topic="createTopic" />
     <StorageSettings v-else-if="page === 'storage'" v-model:font="font" v-model:font-size="fontSize"
       class="pane" @close="closePage" />
     <Editor v-else-if="selected?.kind === 'task'" ref="editorRef" :key="selected.id" class="pane" @templates="openPage('templates')" />

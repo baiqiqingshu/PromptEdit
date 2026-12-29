@@ -177,6 +177,15 @@ export function useWorkspace(confirmClose) {
     })
   }
 
+  async function createNode(kind, parentId = '', { title, templateIds, revision } = {}) {
+    const created = await run({ op: 'create', kind, parentId, title, templateIds }, revision)
+    await select(created.id)
+    if (current.value !== created.id) {
+      error.value = '新建的节点已不存在'
+      throw new Error(error.value)
+    }
+  }
+
   function refresh(source = 'manual', checkWindow) {
     return enqueue(async () => {
       checkWindow?.()
@@ -252,7 +261,7 @@ export function useWorkspace(confirmClose) {
   })
 
   return {
-    workspace: { state, selected, select, run, patch, flush, notify, changeStorage },
+    workspace: { state, selected, select, run, createNode, patch, flush, notify, changeStorage },
     ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty,
   }
 }

@@ -3,11 +3,14 @@ import { computed, inject, ref, watch } from 'vue'
 import { Copy, RotateCcw, Tag, Trash2 } from 'lucide-vue-next'
 import { diffLines } from 'diff'
 
-const props = defineProps({ item: Object, child: Boolean, deleting: Boolean })
+const props = defineProps({ item: Object, child: Boolean, deleting: Boolean, preferSnapshot: Boolean })
 const emit = defineEmits(['copy', 'apply', 'filter', 'delete'])
 const { state, run, notify } = inject('workspace')
 const mode = ref('body')
-const tabs = { body: '正文原稿', text: '拼接快照', diff: '对比当前' }
+const tabs = { body: '正文原稿', text: '拼接快照', diff: '对比当前拼接', bodyDiff: '仅正文对比' }
+watch(() => props.preferSnapshot, snapshot => {
+  if (mode.value === 'body' || mode.value === 'text') mode.value = snapshot ? 'text' : 'body'
+}, { immediate: true })
 const editing = ref(false)
 const saving = ref(false)
 const draft = ref('')
@@ -34,23 +37,32 @@ async function saveTags() {
   }
 }
 
-const target = ref(null)
+const preview = ref(null)
 const failed = ref(false)
+let request = 0
 async function compare() {
-  target.value = null
+  const current = ++request
+  preview.value = null
   failed.value = false
   try {
     const result = await run({ op: 'preview', id: props.item.nodeId })
-    target.value = result.text || ''
+    if (current === request) preview.value = result.text || ''
   } catch {
-    failed.value = true
+    if (current === request) failed.value = true
   }
 }
 watch(mode, value => {
   if (value === 'diff') compare()
 })
+const bodyOnly = computed(() => mode.value === 'bodyDiff')
+const source = computed(() => (bodyOnly.value ? props.item.body : props.item.text) || '')
+const target = computed(() => {
+  if (!bodyOnly.value) return preview.value
+  const node = state.value.nodes.find(node => node.id === props.item.nodeId)
+  return node ? node.body || '' : null
+})
 const changes = computed(() => {
-  const oldText = props.item.text || ''
+  const oldText = source.value
   const newText = target.value
   return diffLines(oldText, newText, { maxEditLength: 1500, timeout: 300 }) ||
     [{ removed: true, value: oldText }, { added: true, value: newText }]
@@ -82,16 +94,17 @@ const timestamp = computed(() => props.item.updatedAt || props.item.createdAt)
       <button v-for="(name, key) in tabs" :key="key" :aria-pressed="mode === key" @click="mode = key">{{ name }}</button>
     </div>
     <div class="body">
-      <template v-if="mode !== 'diff'">
+      <template v-if="mode === 'body' || mode === 'text'">
         <pre v-if="item[mode]">{{ item[mode] }}</pre>
         <span v-else>{{ tabs[mode] }}为空</span>
       </template>
-      <button v-else-if="failed" @click="compare">无法读取当前拼接内容，重试</button>
+      <span v-else-if="bodyOnly && target === null">找不到对应任务，无法对比正文</span>
+      <button v-else-if="!bodyOnly && failed" @click="compare">无法读取当前拼接内容，重试</button>
       <span v-else-if="target === null">正在获取当前内容…</span>
-      <span v-else-if="item.text === target">该任务的当前拼接内容与快照一致</span>
+      <span v-else-if="source === target">{{ bodyOnly ? '该任务的当前正文与原稿一致' : '该任务的当前拼接内容与快照一致' }}</span>
       <template v-else>
-        <span class="removed">− 已删除 · 历史拼接</span>
-        <span class="added">+ 新增 · 当前拼接</span>
+        <span class="removed">− 已删除 · 历史{{ bodyOnly ? '正文' : '拼接' }}</span>
+        <span class="added">+ 新增 · 当前{{ bodyOnly ? '正文' : '拼接' }}</span>
         <pre v-for="(part, i) in changes" :key="i"
           :class="{ added: part.added, removed: part.removed }">{{ part.value }}</pre>
       </template>

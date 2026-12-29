@@ -1,12 +1,12 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, ref } from 'vue'
-import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, Layers, Settings2, TextCursorInput } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, GripVertical, Layers, Settings2, TextCursorInput } from 'lucide-vue-next'
 import { startTemplateDrag } from './templateInsertion.js'
 import { useTemplateTree } from './templateTree.js'
 import { effectiveParams, replaceParams, templateSource } from './topicTemplates.js'
 
 const emit = defineEmits(['manage', 'insert', 'templateDrag'])
-const { state, selected, patch } = inject('workspace')
+const { state, selected, patch, run } = inject('workspace')
 const expanded = ref(null)
 const list = ref(null)
 const { rows, visible, collapsed, toggleFolder, path } = useTemplateTree(computed(() => state.value.templates))
@@ -29,22 +29,68 @@ const groups = computed(() => {
 })
 
 const dragging = ref(null)
+const hint = ref(null)
+const sortType = 'application/x-prompttree-template-sort'
 let suppressClick = false
-function startDrag(event, item) {
-  if (topic.value || event.target !== event.currentTarget) return
+function startDrag(event, item, active, sortOnly = false) {
+  if (event.target !== event.currentTarget) return
   suppressClick = true
-  const text = renderBody(item)
-  if (!text) return event.preventDefault()
-  dragging.value = item.id
-  emit('templateDrag', startTemplateDrag(event.dataTransfer, text))
+  const folder = item.kind === 'folder'
+  const text = !sortOnly && !topic.value && !folder && renderBody(item)
+  dragging.value = {
+    id: item.id, active, folder, parentId: item.parentId || '',
+    nodeId: selected.value.id, revision: state.value.revision, insertable: !!text,
+  }
+  const data = event.dataTransfer
+  if (text) emit('templateDrag', startTemplateDrag(data, text))
+  data.setData(sortType, item.id)
+  data.effectAllowed = text ? 'copyMove' : 'move'
 }
 
 function endDrag() {
   if (dragging.value === null) return
+  hint.value = null
+  if (dragging.value.insertable) emit('templateDrag', null)
   dragging.value = null
-  emit('templateDrag', null)
 }
 onBeforeUnmount(endDrag)
+
+function leaveTarget(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) hint.value = null
+}
+
+async function handleDrag(event, item, active) {
+  const source = dragging.value
+  if (!source || !event.dataTransfer.types.includes(sortType)) return
+  event.stopPropagation()
+  const { id, parentId, folder, revision } = source
+  if (source.nodeId !== selected.value?.id || source.active !== active || id === item.id ||
+      (!active && (parentId !== (item.parentId || '') || folder !== (item.kind === 'folder')))) {
+    hint.value = null
+    event.dataTransfer.dropEffect = 'none'
+    return
+  }
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'move'
+  const { top, height } = event.currentTarget.getBoundingClientRect()
+  const after = event.clientY >= top + height / 2
+  if (event.type === 'dragover') {
+    hint.value = { id: item.id, zone: after ? 'after' : 'before' }
+    return
+  }
+  endDrag()
+  if (active) {
+    const next = ids.value.filter(key => key !== id)
+    const index = next.indexOf(item.id)
+    if (index < 0 || next.length === ids.value.length) return
+    next.splice(index + Number(after), 0, id)
+    if (next.some((key, i) => key !== ids.value[i])) choose(next)
+    return
+  }
+  try {
+    await run({ op: 'moveTemplate', id, parentId, [after ? 'afterId' : 'beforeId']: item.id }, revision)
+  } catch { /* run 已提示错误 */ }
+}
 
 function guardClick(event) {
   // A fresh pointerdown starts a new click; keyboard activation has detail 0.
@@ -107,21 +153,29 @@ async function move(id, offset, event) {
       </section>
       <section v-for="group in groups" :key="group.title">
         <h3>{{ group.title }} <span>{{ group.count }}</span></h3>
-        <p v-if="group.active" class="hint">勾选后按顺序拼接到正文前，模板间空一行</p>
+        <p v-if="group.active" class="hint">拖动调整正文前的拼接顺序，模板间空一行</p>
+        <p v-else-if="group.items.length" class="hint">同级模板或目录可分别拖动排序</p>
         <p v-if="!group.items.length" class="empty">
           {{ group.active ? '暂未选择模板' : templates.length ? '所有模板均已选用' : '暂无可用模板' }}
           <button v-if="!topic && !group.active && !templates.length" @click="$emit('manage')">创建模板</button>
         </p>
         <div v-for="(item, i) in group.items" :key="item.id"
+          :class="[{ dragging: dragging?.id === item.id }, hint?.id === item.id && hint.zone]"
+          @pointerdown.capture="suppressClick = false" @click.capture="guardClick"
+          @dragover="handleDrag($event, item, group.active)" @drop="handleDrag($event, item, group.active)"
+          @dragleave="leaveTarget" @dragend="endDrag"
           :style="{ marginLeft: group.active ? 0 : Math.min(item.ancestors.length, 6) * 10 + 'px' }">
         <button v-if="item.kind === 'folder'" class="folder" :title="path(item)"
+          draggable="true" @dragstart="startDrag($event, item, group.active)"
           :aria-expanded="!collapsed.has(item.id)" @click="toggleFolder(item.id)">
           <ChevronDown :size="14" /><Folder :size="15" /><span class="name">{{ item.title }}</span>
         </button>
         <article v-else :class="{ active: group.active }">
-          <div class="row" :draggable="!topic" :class="{ dragging: dragging === item.id }"
-            @pointerdown.capture="suppressClick = false" @click.capture="guardClick"
-            @dragstart="startDrag($event, item)" @dragend="endDrag">
+          <div class="row" draggable="true" @dragstart="startDrag($event, item, group.active)">
+            <span v-if="!topic" class="sort-handle" draggable="true" title="拖动排序"
+              @dragstart.stop="startDrag($event, item, group.active, true)">
+              <GripVertical :size="16" />
+            </span>
             <label>
               <span v-if="group.active" class="order" aria-hidden="true">{{ String(i + 1).padStart(2, '0') }}</span>
               <span class="name" :title="topic ? path(item) : `${path(item)} · 拖到正文插入`">{{ item.title }}</span>
@@ -184,8 +238,14 @@ button:disabled { opacity: .32; cursor: default; }
 @media (hover: hover) {
   .row:not(:hover):not(:focus-within) .insert { opacity: 0; pointer-events: none; }
 }
-.row[draggable=true], .row[draggable=true] label { cursor: grab; user-select: none; }
-.row.dragging { opacity: .5; }
+.folder, .row, .row label { cursor: grab; user-select: none; }
+.sort-handle { display: none; flex: none; align-items: center; width: 20px; height: 28px; color: var(--muted); }
+.floating .sort-handle { display: flex; }
+.sort-handle:hover { color: var(--accent); }
+.sort-handle svg { pointer-events: none; }
+.dragging { opacity: .5; }
+.before { box-shadow: 0 -2px var(--accent); }
+.after { box-shadow: 0 2px var(--accent); }
 .scroll { flex: 1; overflow: auto; padding: 0 9px 12px; }
 section { padding: 10px 0; }
 section + section { border-top: 1px solid var(--line); }
