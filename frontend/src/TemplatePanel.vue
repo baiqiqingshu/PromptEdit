@@ -1,8 +1,8 @@
 <script setup>
-import { computed, inject, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, GripVertical, Layers, Settings2, TextCursorInput } from 'lucide-vue-next'
 import { startTemplateDrag } from './templateInsertion.js'
-import { useTemplateTree } from './templateTree.js'
+import { appendFolderTemplates, useTemplateTree } from './templateTree.js'
 import { effectiveParams, replaceParams, templateSource } from './topicTemplates.js'
 
 const emit = defineEmits(['manage', 'insert', 'templateDrag'])
@@ -44,7 +44,7 @@ function startDrag(event, item, active, sortOnly = false) {
   const data = event.dataTransfer
   if (text) emit('templateDrag', startTemplateDrag(data, text))
   data.setData(sortType, item.id)
-  data.effectAllowed = text ? 'copyMove' : 'move'
+  data.effectAllowed = text || folder ? 'copyMove' : 'move'
 }
 
 function endDrag() {
@@ -54,9 +54,26 @@ function endDrag() {
   dragging.value = null
 }
 onBeforeUnmount(endDrag)
+watch(() => selected.value?.id, endDrag)
 
 function leaveTarget(event) {
   if (!event.currentTarget.contains(event.relatedTarget)) hint.value = null
+}
+
+function handleFolderDrop(event) {
+  const source = dragging.value
+  if (!source?.folder || source.active || source.nodeId !== selected.value?.id ||
+      !event.dataTransfer.types.includes(sortType)) return
+  event.stopPropagation()
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'copy'
+  if (event.type === 'dragover') {
+    hint.value = { zone: 'append' }
+    return
+  }
+  endDrag()
+  const next = appendFolderTemplates(templates.value, ids.value, source.id)
+  if (next !== ids.value) choose(next)
 }
 
 async function handleDrag(event, item, active) {
@@ -156,10 +173,14 @@ async function move(id, offset, event) {
           <button :disabled="local && !ids.length" @click="choose([])">清空模板</button>
         </div>
       </section>
-      <section v-for="group in groups" :key="group.title">
+      <section v-for="group in groups" :key="group.title"
+        :class="{ 'folder-target': group.active && hint?.zone === 'append' }"
+        @dragover.capture="group.active && handleFolderDrop($event)"
+        @drop.capture="group.active && handleFolderDrop($event)"
+        @dragleave="group.active && leaveTarget($event)">
         <h3>{{ group.title }} <span>{{ group.count }}</span></h3>
-        <p v-if="group.active" class="hint">拖动调整正文前的拼接顺序，模板间空一行</p>
-        <p v-else-if="group.items.length" class="hint">同级模板或目录可分别拖动排序</p>
+        <p v-if="group.active" class="hint">拖入目录批量追加，拖动模板调整顺序</p>
+        <p v-else-if="group.items.length" class="hint">同级模板或目录可分别排序</p>
         <p v-if="!group.items.length" class="empty">
           {{ group.active ? '暂未选择模板' : templates.length ? '所有模板均已选用' : '暂无可用模板' }}
           <button v-if="!topic && !group.active && !templates.length" @click="$emit('manage')">创建模板</button>
@@ -168,7 +189,7 @@ async function move(id, offset, event) {
           :class="[{ dragging: dragging?.id === item.id }, hint?.id === item.id && hint.zone]"
           @pointerdown.capture="suppressClick = false" @click.capture="guardClick"
           @dragover="handleDrag($event, item, group.active)" @drop="handleDrag($event, item, group.active)"
-          @dragleave="leaveTarget" @dragend="endDrag"
+          @dragleave="hint?.zone !== 'append' && leaveTarget($event)" @dragend="endDrag"
           :style="{ marginLeft: group.active ? 0 : Math.min(item.ancestors.length, 6) * 10 + 'px' }">
         <button v-if="item.kind === 'folder'" class="folder" :title="path(item)"
           draggable="true" @dragstart="startDrag($event, item, group.active)"
@@ -249,6 +270,7 @@ button:disabled { opacity: .32; cursor: default; }
 .sort-handle:hover { color: var(--accent); }
 .sort-handle svg { pointer-events: none; }
 .dragging { opacity: .5; }
+.folder-target { outline: 2px dashed var(--accent); border-radius: 8px; background: var(--soft); }
 .before { box-shadow: 0 -2px var(--accent); }
 .after { box-shadow: 0 2px var(--accent); }
 .scroll { flex: 1; overflow: auto; padding: 0 9px 12px; }

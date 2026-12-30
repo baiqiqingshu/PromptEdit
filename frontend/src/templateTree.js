@@ -19,6 +19,17 @@ export function templateMoveRequest(event, source, target) {
   return move.parentId === (source.parentId || '') ? null : move
 }
 
+export function appendFolderTemplates(templates, ids, folderId) {
+  const selected = new Set(ids)
+  const added = []
+  for (const { id, ancestors } of templates) {
+    if (selected.has(id) || !ancestors.some(a => a.id === folderId)) continue
+    selected.add(id)
+    added.push(id)
+  }
+  return added.length ? [...ids, ...added] : ids
+}
+
 export function useTemplateTree(templates) {
   const collapsed = ref(new Set())
   const rows = computed(() => {
