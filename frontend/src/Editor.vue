@@ -7,6 +7,7 @@ import {
 import TemplatePanel from './TemplatePanel.vue'
 import TopicParams from './TopicParams.vue'
 import { sourceDropPoint, templateType } from './templateInsertion.js'
+import { insertSourcePaths } from './sourcePathDrop.js'
 import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
 import { codeBlockKey, codeBlockTitle, wrapSourceCode } from './codeBlock.js'
@@ -207,18 +208,24 @@ function insertSourceCode() {
   patch({ body: field.value })
 }
 
-function insertPaths(paths) {
+function dropPaths(x, y, paths) {
+  if (historyOpen.value || !canInsertTemplate()) return
+  const target = document.elementFromPoint(x, y)
+  if (!target) return
+  const point = source.value
+    ? target === body.value && sourceDropPoint(body.value, x, y)
+    : rich.value?.dropPoint({ clientX: x, clientY: y, target })
+  // A failed hit test must never fall back to the previous selection.
+  if (point?.pos != null) insertPaths(paths, point.pos)
+}
+
+function insertPaths(paths, pos) {
   if (!paths?.length || historyOpen.value || !canInsertTemplate()) return
-  if (!source.value) return rich.value?.insertPaths(paths)
+  if (!source.value) return rich.value?.insertPaths(paths, pos)
   // Mutate the live textarea before patching so saving never resets its selection.
   const field = body.value
   if (!field) return
-  const start = field.selectionStart
-  const end = field.selectionEnd
-  const before = start && field.value[start - 1] !== '\n' ? '\n' : ''
-  const after = end < field.value.length && field.value[end] !== '\n' ? '\n' : ''
-  field.focus()
-  field.setRangeText(before + paths.join('\n') + after, start, end, 'end')
+  insertSourcePaths(field, paths, pos)
   patch({ body: field.value })
 }
 
@@ -267,7 +274,7 @@ onMounted(() => {
   })
   observer.observe(root.value)
   window.addEventListener('keydown', shortcut, true)
-  window.runtime?.OnFileDrop?.((_x, _y, paths) => insertPaths(paths), true)
+  window.runtime?.OnFileDrop?.(dropPaths, true)
 })
 onBeforeUnmount(() => {
   resetCopy()

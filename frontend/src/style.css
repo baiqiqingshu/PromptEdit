@@ -78,6 +78,8 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 }
 #app .rich-body .tiptap :is(h1,h2,h3,h4,h5,h6) { line-height: 1.3; margin: .4em 0 .15em; }
 #app .rich-body .tiptap :is(ul,ol,blockquote) { margin-block: .15em; }
+#app .rich-body .tiptap .list-drop-before { box-shadow: 0 -2px var(--accent); }
+#app .rich-body .tiptap .list-drop-after { box-shadow: 0 2px var(--accent); }
 #app .rich-body .tiptap pre { margin-block: .25em; padding: 7px; }
 #app :is(.draft, .body-editor) textarea {
   min-width: 0;

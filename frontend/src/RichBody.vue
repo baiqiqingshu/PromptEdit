@@ -18,12 +18,13 @@ import { ImagePathDecoration } from './imagePathDecoration.js'
 import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
 import { isDateShortcut, localDate } from './dateShortcut.js'
 import { cleanClipboard, normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
+import { selectionDrag } from './selectionDrag.js'
 
 const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
 const emit = defineEmits(['update:modelValue'])
 
 // File paths on their own lines are literal, including UNC prefixes and underscores.
-const rootedPath = /^(?:[a-z]:[\\/]|\\\\|\/(?!\/)|\.{1,2}[\\/])[^\r\n]+/i
+const rootedPath = /^(?:[a-z]:(?=[\\/])|\\\\|\/(?!\/)|\.{1,2}[\\/])[^\r\n]+/i
 // Require two single separators and a plain second component before allowing
 // dotfiles such as skills\.system. Leave doubled escapes to Markdown.
 const segment = String.raw`[\p{L}\p{N}][\p{L}\p{N}_.-]*`
@@ -278,11 +279,7 @@ const editor = useEditor({
       auxclick(_, event) {
         if (event.target.closest('a')) event.preventDefault()
       },
-      drop(_, event) {
-        // Leave propagation intact for Wails; never import files or dragged HTML.
-        event.preventDefault()
-        return true
-      },
+      ...selectionDrag(),
       copy(view, event) {
         if (!event.clipboardData || view.state.selection.empty) return false
         const text = selectsBody(view.state) ? current : selectedText(view.state)
@@ -327,30 +324,61 @@ function focus() {
   editor.value?.commands.focus()
 }
 
-function insertPaths(paths) {
+function insertListPaths(tr, paths) {
+  const { $from } = tr.selection
+  const { schema } = tr.doc.type
+  for (let depth = $from.depth; depth > 0; depth--) {
+    const item = $from.node(depth)
+    if (item.type !== schema.nodes.listItem && item.type !== schema.nodes.taskItem) continue
+
+    // Fill only the empty label, keeping its checkbox and any nested blocks.
+    const reuse = item.firstChild === $from.parent && !$from.parent.content.size
+    if (reuse) tr.insert($from.pos, schema.text(paths[0]))
+    const siblings = paths.slice(reuse ? 1 : 0).map(path =>
+      item.type.create(null, schema.nodes.paragraph.create(null, schema.text(path)))
+    )
+    if (siblings.length) {
+      // Insert after the entire subtree, then step back into the last new item.
+      const after = $from.after(depth)
+      tr.insert(tr.mapping.map(after), siblings)
+      tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(after)), -1))
+    } else {
+      tr.setSelection(TextSelection.create(tr.doc, $from.pos + paths[0].length))
+    }
+    return true
+  }
+  return false
+}
+
+function insertPaths(paths, pos) {
   const instance = editor.value
   if (!instance || !paths?.length) return
-  const { $from, $to } = instance.state.selection
+  const { doc, schema, tr } = instance.state
+  if (pos != null) tr.setSelection(Selection.near(doc.resolve(pos)))
+  const { $from, $to } = tr.selection
+  const inCode = $from.parent.type.spec.code
+  if (!inCode && insertListPaths(tr, paths)) {
+    instance.view.dispatch(closeHistory(tr).scrollIntoView())
+    focus()
+    return
+  }
   const lines = [...paths]
   if ($from.nodeBefore && $from.nodeBefore.type.name !== 'hardBreak' &&
       !$from.nodeBefore.text?.endsWith('\n')) lines.unshift('')
   if ($to.nodeAfter && $to.nodeAfter.type.name !== 'hardBreak' &&
       !$to.nodeAfter.text?.startsWith('\n')) lines.push('')
-  if ($from.parent.type.spec.code) {
-    instance.view.dispatch(instance.state.tr.insertText(lines.join('\n')).scrollIntoView())
-    focus()
-    return
+  if (inCode) {
+    tr.insertText(lines.join('\n'))
+  } else {
+    const nodes = []
+    lines.forEach((text, i) => {
+      if (i) nodes.push(schema.nodes.hardBreak.create())
+      if (text) nodes.push(schema.text(text))
+    })
+    tr.replaceSelection(new Slice(Fragment.fromArray(nodes), 0, 0))
   }
-  const nodes = []
-  lines.forEach((text, i) => {
-    if (i) nodes.push({ type: 'hardBreak' })
-    if (text) nodes.push({ type: 'text', text })
-  })
-  // Tiptap inserts a single text node with insertText, which otherwise inherits formatting.
-  instance.chain().focus().command(({ tr }) => {
-    tr.setStoredMarks([])
-    return true
-  }).insertContent(nodes).run()
+  instance.view.dispatch(closeHistory(tr).scrollIntoView())
+  focus()
 }
 
 function dropPoint(event) {
