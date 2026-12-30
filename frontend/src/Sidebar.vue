@@ -12,6 +12,7 @@ import {
   FolderOpen, FolderPlus, GitFork, LayoutTemplate, Pencil, Plus, Search,
   Tags, Trash2, X
 } from 'lucide-vue-next'
+import UpdatedDateFilter from './UpdatedDateFilter.vue'
 
 defineEmits(['templates', 'storage'])
 const { state, selected, select, run, createNode, flush } = inject('workspace')
@@ -33,15 +34,41 @@ function ancestors(node) {
 
 const query = ref('')
 const tag = ref('')
+const updatedDate = ref({ preset: 'all', start: '', end: '' })
+function localDay(date) {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${String(date.getFullYear()).padStart(4, '0')}-${month}-${day}`
+}
+const today = ref(localDay(new Date()))
+let midnightTimer
+function refreshToday() {
+  const now = new Date()
+  today.value = localDay(now)
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  clearTimeout(midnightTimer)
+  midnightTimer = setTimeout(refreshToday, midnight - now)
+}
+const dateRange = computed(() => {
+  const { preset, start, end } = updatedDate.value
+  if (preset === 'all') return null
+  if (preset === 'custom') return start || end ? { start, end } : null
+  const first = new Date(`${today.value}T00:00:00`)
+  const days = preset === 'today' ? 1 : Number(preset)
+  first.setDate(first.getDate() - days + 1)
+  return { start: localDay(first), end: today.value }
+})
+const searchLabel = computed(() => dateRange.value ? '搜索（已按更新日期筛选）' : '搜索')
 const tags = computed(() => [...new Set(nodes.value.flatMap(n => n.tags))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
-const filtering = computed(() => !!(query.value.trim() || tag.value))
+const filtering = computed(() => !!(query.value.trim() || tag.value || dateRange.value))
 const collapsed = ref(new Set())
 const filteredCollapsed = ref(new Set())
 const hiddenBranches = computed(() => filtering.value ? filteredCollapsed.value : collapsed.value)
-watch([query, tag], () => filteredCollapsed.value.clear())
+watch([query, tag, dateRange], () => filteredCollapsed.value.clear())
 watch(tags, list => { if (!list.includes(tag.value)) tag.value = '' })
 function reset() {
   query.value = tag.value = ''
+  updatedDate.value = { preset: 'all', start: '', end: '' }
 }
 function toggle(id) {
   const set = hiddenBranches.value
@@ -52,8 +79,15 @@ const matches = computed(() => {
   if (!filtering.value) return null
   const found = new Set()
   const keyword = query.value.trim().toLowerCase()
+  const range = dateRange.value
   for (const n of nodes.value) {
     if (tag.value && !n.tags.includes(tag.value)) continue
+    if (range) {
+      const date = new Date(n.updatedAt)
+      if (n.updatedAt == null || Number.isNaN(date.getTime())) continue
+      const day = localDay(date)
+      if ((range.start && day < range.start) || (range.end && day > range.end)) continue
+    }
     if (keyword && ![n.title, n.body, ...n.tags].some(s => s.toLowerCase().includes(keyword))) continue
     found.add(n.id)
     for (const p of ancestors(n)) found.add(p.id)
@@ -271,11 +305,15 @@ function onKeydown(event) {
   if (!event.repeat) toggleSidebar()
 }
 onMounted(() => {
+  refreshToday()
+  document.addEventListener('visibilitychange', refreshToday)
   document.addEventListener('pointerdown', closePopup)
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', closePopup)
 })
 onUnmounted(() => {
+  clearTimeout(midnightTimer)
+  document.removeEventListener('visibilitychange', refreshToday)
   document.removeEventListener('pointerdown', closePopup)
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', closePopup)
@@ -341,7 +379,7 @@ async function submit() {
         :aria-expanded="!mini" @click="toggleSidebar"><b aria-hidden="true"><i /></b></button>
     </header>
     <div v-if="mini" class="rail">
-      <button title="搜索" aria-label="搜索" :class="{ chosen: query.trim() }" @click="openFilter(false)"><Search :size="17" /></button>
+      <button :title="searchLabel" :aria-label="searchLabel" :class="{ chosen: query.trim() || dateRange }" @click="openFilter(false)"><Search :size="17" /></button>
       <button title="标签筛选" aria-label="标签筛选" :class="{ chosen: tag }" @click="openFilter(true)"><Tags :size="17" /></button>
       <template v-if="!multi">
         <button title="新建专题" aria-label="新建专题" @click="create('topic')"><FolderPlus :size="18" /></button>
@@ -364,6 +402,7 @@ async function submit() {
         <p v-if="!tags.length">还没有标签</p>
       </div>
     </div>
+    <UpdatedDateFilter v-model="updatedDate" />
     <button v-if="tag" class="chip" title="清除标签筛选" @click="tag = ''"><span class="truncate"># {{ tag }}</span><X :size="13" /></button>
     <div class="section" :class="{ inside: hint?.zone === 'root' }"
       @dragover="handleDrag($event)" @drop="handleDrag($event)" @dragleave="leaveTarget">
