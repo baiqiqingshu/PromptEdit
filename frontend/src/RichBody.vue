@@ -17,7 +17,7 @@ import {
 import { ImagePathDecoration } from './imagePathDecoration.js'
 import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
 import { isDateShortcut, localDate } from './dateShortcut.js'
-import { cleanClipboard, normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
+import { normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 import { selectionDrag } from './selectionDrag.js'
 
 const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
@@ -153,6 +153,26 @@ function selectedText({ doc, selection: { from, to } }) {
   return rows.join('\n')
 }
 
+function clipboardText(state) {
+  // Don't trim selected indentation, blank lines or literal entities in code.
+  return selectsBody(state) ? normalizePrompt(current).replace(/\r\n?/g, '\n') : selectedText(state)
+}
+
+// Keyboard shortcuts and context-menu commands both fire native clipboard
+// events. Capture before ProseMirror writes HTML or deletes a cut selection.
+function copyOrCut(event) {
+  const view = editor.value?.view
+  if (!view || event.defaultPrevented || !event.clipboardData || !event.cancelable ||
+      !view.dom.contains(event.target) || view.state.selection.empty) return
+  const cut = event.type === 'cut'
+  if (cut && (!view.editable || view.composing)) return
+  event.clipboardData.setData('text/plain', clipboardText(view.state))
+  event.preventDefault()
+  if (cut) {
+    view.dispatch(closeHistory(view.state.tr).deleteSelection().setMeta('uiEvent', 'cut').scrollIntoView())
+  }
+}
+
 function insertCodeBlock() {
   const instance = editor.value
   if (!instance || instance.view.composing) return
@@ -249,6 +269,7 @@ function publish(value) {
 }
 
 const editor = useEditor({
+  enableCoreExtensions: { clipboardTextSerializer: false },
   extensions: [
     StarterKit.configure({
       hardBreak: false, trailingNode: false, underline: false,
@@ -265,6 +286,12 @@ const editor = useEditor({
     Markdown.configure({ marked })
   ],
   editorProps: {
+    clipboardTextSerializer(slice, view) {
+      // Dragging a node can serialize a slice unrelated to the selection.
+      const { selection } = view.state
+      if (!selection.empty && slice.eq(selection.content())) return clipboardText(view.state)
+      return slice.content.textBetween(0, slice.content.size, '\n', '\n')
+    },
     handleKeyDown(view, event) {
       if (!isDateShortcut(event)) return codeBlockKey(event, insertCodeBlock)
       if (!view.editable || view.composing) return false
@@ -280,13 +307,6 @@ const editor = useEditor({
         if (event.target.closest('a')) event.preventDefault()
       },
       ...selectionDrag(),
-      copy(view, event) {
-        if (!event.clipboardData || view.state.selection.empty) return false
-        const text = selectsBody(view.state) ? current : selectedText(view.state)
-        event.clipboardData.setData('text/plain', cleanClipboard(text))
-        event.preventDefault()
-        return true
-      },
       paste(view, event) {
         event.preventDefault()
         const text = event.clipboardData?.getData('text/plain')
@@ -446,7 +466,8 @@ const tools = [
         aria-label="多行代码块" :aria-pressed="editor.isActive('codeBlock')"
         @mousedown.prevent @click="insertCodeBlock"><SquareCode :size="16" /></button>
     </div>
-    <EditorContent class="scroll" :class="{ empty: task && !modelValue }" :editor="editor" />
+    <EditorContent class="scroll" :class="{ empty: task && !modelValue }" :editor="editor"
+      @copy.capture="copyOrCut" @cut.capture="copyOrCut" />
   </div>
 </template>
 
