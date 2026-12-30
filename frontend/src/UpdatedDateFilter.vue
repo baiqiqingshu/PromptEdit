@@ -57,14 +57,17 @@ function update(key, value) {
   gap: 5px 8px;
 }
 
+.presets, .dates input {
+  background: #ffffff0a;
+  border: 1px solid #ffffff26;
+}
+
 .presets {
   flex: 1 1 15em;
-  color: var(--ink);
   min-width: 0;
   display: grid;
   grid-template-columns: 2fr 2fr 2.6fr 2.6fr 3fr;
-  padding: 3px;
-  background: var(--panel);
+  padding: 2px;
   border-radius: 8px;
   container-type: inline-size;
 }
@@ -77,11 +80,15 @@ function update(key, value) {
   border-radius: 6px;
 }
 
-.presets button:hover { color: var(--accent); }
+.presets button:hover, .dates input:hover { background: var(--hover); }
 .presets button[aria-pressed="true"] {
-  color: var(--accent);
-  background: var(--paper);
-  box-shadow: var(--shadow);
+  color: white;
+  background: var(--accent);
+}
+
+.presets button:focus-visible, .dates input:focus-visible {
+  outline: 2px solid #90afff;
+  outline-offset: 0;
 }
 
 .dates { margin-top: 6px; }
@@ -96,10 +103,8 @@ function update(key, value) {
   min-width: 0;
   margin-top: 2px;
   padding: 4px;
-  border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--paper);
-  color: var(--ink);
+  color-scheme: dark;
 }
 
 [role="alert"] {
