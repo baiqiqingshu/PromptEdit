@@ -3,15 +3,33 @@
 package main
 
 import (
+	"bytes"
+	_ "embed"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"golang.org/x/sys/windows"
 )
+
+//go:embed frontend/src/previewTypes.json
+var previewTypesJSON []byte
+
+var previewTextTypes map[string]string
+
+func init() {
+	if err := json.Unmarshal(previewTypesJSON, &previewTextTypes); err != nil {
+		panic(err)
+	}
+}
 
 func (a *App) PreviewImage(path string) (string, error) {
 	path = filepath.FromSlash(path)
@@ -32,40 +50,105 @@ func (a *App) PreviewImage(path string) (string, error) {
 		return "", errors.New("不支持的图片扩展名")
 	}
 
-	// Resolve relative to the drive handle so links cannot escape to a UNC path.
-	root, err := os.OpenRoot(path[:3])
+	data, err := readPreviewFile(path, 32<<20, errors.New("图片不能超过 32 MiB"))
 	if err != nil {
 		return "", err
-	}
-	defer root.Close()
-	f, err := root.Open(path[3:])
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("只能预览普通文件")
-	}
-	const limit = 32 << 20
-	tooLarge := errors.New("图片不能超过 32 MiB")
-	if info.Size() > limit {
-		return "", tooLarge
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return "", err
-	}
-	if len(data) > limit {
-		return "", tooLarge
 	}
 	if pastedImageExtension(data) != ext {
 		return "", errors.New("图片无效或内容与扩展名不符")
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func (a *App) PreviewText(path string) (string, error) {
+	path = filepath.FromSlash(path)
+	if !previewLocalPath(path) {
+		return "", errors.New("仅支持本地盘符下的绝对文本文件路径")
+	}
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+	if _, ok := previewTextTypes[ext]; !ok {
+		return "", errors.New("不支持的文本文件扩展名")
+	}
+	data, err := readPreviewFile(path, 2<<20, errors.New("文本文件不能超过 2 MiB"))
+	if err != nil {
+		return "", err
+	}
+	return decodePreviewText(data)
+}
+
+// The caller must validate path with previewLocalPath first.
+func readPreviewFile(path string, limit int64, tooLarge error) ([]byte, error) {
+	// Resolve relative to the drive handle so links cannot escape to a UNC path.
+	root, err := os.OpenRoot(path[:3])
+	if err != nil {
+		return nil, errors.New("无法访问本地磁盘")
+	}
+	defer root.Close()
+	f, err := root.Open(path[3:])
+	if err != nil {
+		return nil, errors.New("无法打开文件，请检查文件是否存在及访问权限")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, errors.New("无法获取文件信息")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("只能预览普通文件")
+	}
+	if info.Size() > limit {
+		return nil, tooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, errors.New("读取文件失败，请稍后重试")
+	}
+	if int64(len(data)) > limit {
+		return nil, tooLarge
+	}
+	return data, nil
+}
+
+func decodePreviewText(data []byte) (string, error) {
+	invalid := errors.New("文本编码无效，仅支持 UTF-8 或带 BOM 的 UTF-16")
+	var text string
+	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) || bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+		if len(data)%2 != 0 {
+			return "", invalid
+		}
+		var order binary.ByteOrder = binary.LittleEndian
+		if data[0] == 0xfe {
+			order = binary.BigEndian
+		}
+		var out strings.Builder
+		for i := 2; i < len(data); i += 2 {
+			r := rune(order.Uint16(data[i:]))
+			if utf16.IsSurrogate(r) {
+				i += 2
+				if i >= len(data) {
+					return "", invalid
+				}
+				r = utf16.DecodeRune(r, rune(order.Uint16(data[i:])))
+				if r == utf8.RuneError {
+					return "", invalid
+				}
+			}
+			out.WriteRune(r)
+		}
+		text = out.String()
+	} else {
+		data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+		if !utf8.Valid(data) {
+			return "", invalid
+		}
+		text = string(data)
+	}
+	for _, r := range text {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' {
+			return "", errors.New("文件包含二进制内容，无法作为文本预览")
+		}
+	}
+	return text, nil
 }
 
 func previewLocalPath(path string) bool {

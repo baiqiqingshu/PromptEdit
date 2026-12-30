@@ -1,22 +1,25 @@
 <script setup>
 import { computed } from 'vue'
-import { Image as ImageIcon } from 'lucide-vue-next'
-import { imagePaths } from './imagePaths.js'
+import { FileText, Image as ImageIcon } from 'lucide-vue-next'
+import { previewPaths, previewType } from './imagePaths.js'
 
 const props = defineProps({ text: { type: String, default: '' } })
-const paths = computed(() => imagePaths(props.text))
+const paths = computed(() => previewPaths(props.text).map(path => ({
+  path,
+  isImage: previewType(path) === 'image'
+})))
 </script>
 
 <template>
   <div v-if="paths.length" class="image-links">
     <button
-      v-for="path in paths"
+      v-for="{ path, isImage } in paths"
       :key="path"
       type="button"
-      :title="path"
-      :data-image-path="path"
+      :title="`${isImage ? '点击预览图片' : '点击预览文本'}：${path}`"
+      :data-preview-path="path"
     >
-      <ImageIcon :size="14" aria-hidden="true" />
+      <component :is="isImage ? ImageIcon : FileText" :size="14" aria-hidden="true" />
       <span>{{ path.split(/[\\/]/).pop() }}</span>
     </button>
   </div>

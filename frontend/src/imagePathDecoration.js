@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { imagePath } from './imagePaths.js'
+import { previewPath, previewType } from './imagePaths.js'
 
 function pathDecorations(doc) {
   const decorations = []
@@ -14,14 +14,14 @@ function pathDecorations(doc) {
     )
     let start = pos + 1
     for (const line of text.split('\n')) {
-      const path = line.includes('\uFFFC') ? '' : imagePath(line)
+      const path = line.includes('\uFFFC') ? '' : previewPath(line)
       if (path) {
         const from = start + line.length - line.trimStart().length
         const to = start + line.trimEnd().length
         decorations.push(Decoration.inline(from, to, {
-          'data-image-path': path,
+          'data-preview-path': path,
           class: 'image-path',
-          title: '点击预览图片'
+          title: previewType(path) === 'image' ? '点击预览图片' : '点击预览文本'
         }))
       }
       start += line.length + 1
