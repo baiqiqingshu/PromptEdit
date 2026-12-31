@@ -193,7 +193,7 @@ async function move(id, offset, event) {
           :style="{ marginLeft: group.active ? 0 : Math.min(item.ancestors.length, 6) * 10 + 'px' }">
         <button v-if="item.kind === 'folder'" class="folder" :title="path(item)"
           draggable="true" @dragstart="startDrag($event, item, group.active)"
-          :aria-expanded="!collapsed.has(item.id)" @click="toggleFolder(item.id)">
+          :aria-expanded="!collapsed.has(item.id)" @click="$event.detail < 2 && toggleFolder(item.id)">
           <ChevronDown :size="14" /><Folder :size="15" /><span class="name">{{ item.title }}</span>
         </button>
         <article v-else :class="{ active: group.active }">

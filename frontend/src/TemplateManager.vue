@@ -292,7 +292,8 @@ async function handleDrag(event, target) {
               <button v-if="item.kind === 'folder' && !search.trim()" class="fold" :aria-label="`展开或收起 ${item.title}`"
                 :aria-expanded="!collapsed.has(item.id)" @click="toggleFolder(item.id)"><ChevronRight :size="15" /></button>
               <button class="item" :aria-pressed="original?.id === item.id"
-                :title="path(item)" :disabled="busy" @click="choose(item)">
+                :title="path(item)" :disabled="busy" @click="$event.detail < 2 && choose(item)"
+                @dblclick="item.kind === 'folder' && !search.trim() && toggleFolder(item.id)">
                 <Folder v-if="item.kind === 'folder'" :size="14" /><FileText v-else :size="14" />
                 <strong>{{ search.trim() ? path(item) : item.title }}</strong>
               </button>

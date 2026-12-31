@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { Mark } from '@tiptap/core'
 import HardBreak from '@tiptap/extension-hard-break'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
@@ -19,9 +19,14 @@ import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
 import { isDateShortcut, localDate } from './dateShortcut.js'
 import { normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 import { selectionDrag } from './selectionDrag.js'
+import { boundaryCoords, lineAt, mapBoundary, selectRegion } from './richLines.js'
 
-const props = defineProps({ modelValue: { type: String, required: true }, task: Boolean })
-const emit = defineEmits(['update:modelValue'])
+const props = defineProps({
+  modelValue: { type: String, required: true },
+  task: Boolean,
+  keepLines: { type: Number, default: 0 }
+})
+const emit = defineEmits(['update:modelValue', 'update:keepLines'])
 
 // File paths on their own lines are literal, including UNC prefixes and underscores.
 const rootedPath = /^(?:[a-z]:(?=[\\/])|\\\\|\/(?!\/)|\.{1,2}[\\/])[^\r\n]+/i
@@ -293,6 +298,10 @@ const editor = useEditor({
       return slice.content.textBetween(0, slice.content.size, '\n', '\n')
     },
     handleKeyDown(view, event) {
+      if (props.task && kept > 0 && !view.composing && (event.ctrlKey || event.metaKey) &&
+          !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'a') {
+        return selectRegion(view, kept)
+      }
       if (!isDateShortcut(event)) return codeBlockKey(event, insertCodeBlock)
       if (!view.editable || view.composing) return false
       view.dispatch(closeHistory(view.state.tr.insertText(localDate())).scrollIntoView())
@@ -315,7 +324,18 @@ const editor = useEditor({
       }
     }
   },
-  onTransaction({ transaction }) {
+  onTransaction({ transaction, appendedTransactions = [] }) {
+    if (props.task && transaction.docChanged) {
+      if (!transaction.getMeta('externalLoad') && kept > 0) {
+        let next = mapBoundary(transaction, kept)
+        for (const tr of appendedTransactions) next = mapBoundary(tr, next)
+        if (next !== kept) {
+          kept = next
+          emit('update:keepLines', next)
+        }
+      }
+      drawBoundary()
+    }
     // Even identical visible text can have different source escapes or line endings.
     const raw = transaction.getMeta('rawBodyPaste')
     if (raw !== undefined) publish(raw)
@@ -331,10 +351,44 @@ function load(value) {
   if (!instance) return
   const doc = parseOrderedPrompt(instance.markdown, normalizePrompt(value), true)
   if (!doc.content.length) doc.content.push({ type: 'paragraph' })
-  instance.chain().setMeta('addToHistory', false).setContent(doc, { emitUpdate: false }).run()
+  instance.chain().setMeta('addToHistory', false).setMeta('externalLoad', true)
+    .setContent(doc, { emitUpdate: false }).run()
 }
 
-onMounted(() => load(props.modelValue))
+function currentLine() {
+  const state = editor.value?.state
+  return state ? lineAt(state.doc, state.selection.head) : 0
+}
+
+let kept = props.keepLines
+let frame, observer
+function drawBoundary() {
+  if (!props.task || frame != null) return
+  frame = requestAnimationFrame(() => {
+    frame = null
+    const view = editor.value?.view
+    if (!view?.dom.isConnected || !view.dom.getClientRects().length) return
+    const scroll = view.dom.parentElement
+    const top = boundaryCoords(view, kept) - scroll.getBoundingClientRect().top + scroll.scrollTop
+    scroll.style.setProperty('--keep-top', `${top}px`)
+  })
+}
+
+watch(() => props.keepLines, value => {
+  kept = value
+  drawBoundary()
+})
+onMounted(() => {
+  load(props.modelValue)
+  if (!props.task || !editor.value) return
+  observer = new ResizeObserver(drawBoundary)
+  observer.observe(editor.value.view.dom)
+  drawBoundary()
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  cancelAnimationFrame(frame)
+})
 watch(() => props.modelValue, value => {
   // A v-model echo must not replace the document during Chinese composition.
   if (value !== current) load(value)
@@ -342,6 +396,12 @@ watch(() => props.modelValue, value => {
 
 function focus() {
   editor.value?.commands.focus()
+}
+
+async function focusEnd() {
+  // Wait for the cleared model to load before resolving the final cursor position.
+  await nextTick()
+  editor.value?.commands.focus('end')
 }
 
 function insertListPaths(tr, paths) {
@@ -436,7 +496,7 @@ function skillCursor() {
   }
 }
 
-defineExpose({ focus, insertPaths, insertText, skillCursor, dropPoint })
+defineExpose({ focus, focusEnd, insertPaths, insertText, skillCursor, dropPoint, currentLine })
 
 const tools = [
   ['一级标题', Heading1, 'heading', 'toggleHeading', { level: 1 }],
@@ -503,6 +563,11 @@ const tools = [
   .task .format button:focus-visible { outline-offset: -2px; }
 }
 .scroll { flex: 1; min-height: 0; overflow: auto; }
+.task .scroll { position: relative; }
+.task .scroll::after {
+  content: ""; position: absolute; inset-inline: 0; top: var(--keep-top, 18px);
+  border-top: 1px dashed var(--accent); opacity: .65; pointer-events: none;
+}
 .scroll :deep(.tiptap) {
   --wails-drop-target: drop;
   min-height: 100%; padding: 12px 6px 24px 0; outline: none; user-select: text;

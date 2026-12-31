@@ -52,6 +52,7 @@ type State struct {
 
 type request struct {
 	Clear            bool              `json:"clear"`
+	KeepLines        uint64            `json:"keepLines"`
 	Op               string            `json:"op"`
 	Revision         *uint64           `json:"revision"`
 	ID               string            `json:"id"`
@@ -261,7 +262,22 @@ func (s *State) compose(n Node) (string, error) {
 	return strings.Join(parts, "\n\n"), nil
 }
 
-func (s *State) snapshot(n *Node, clear bool, out *response) error {
+func firstLines(body string, count uint64) string {
+	end := 0
+	for ; count > 0; count-- {
+		i := strings.IndexAny(body[end:], "\r\n")
+		if i < 0 {
+			return body
+		}
+		end += i + 1
+		if body[end-1] == '\r' && end < len(body) && body[end] == '\n' {
+			end++
+		}
+	}
+	return body[:end]
+}
+
+func (s *State) snapshot(n *Node, q request, out *response) error {
 	at := now()
 	h := History{NodeID: n.ID, Title: n.Title, Body: cleanText(n.Body), Text: *out.Text, CreatedAt: at, UpdatedAt: at, Tags: []string{}}
 	s.History = slices.DeleteFunc(s.History, func(old History) bool {
@@ -288,8 +304,8 @@ func (s *State) snapshot(n *Node, clear bool, out *response) error {
 	}
 	s.History = slices.Insert(s.History, 0, h)
 	out.ID = h.ID
-	if clear {
-		n.Body, n.UpdatedAt = "", at
+	if q.Clear {
+		n.Body, n.UpdatedAt = firstLines(n.Body, q.KeepLines), at
 	}
 	return nil
 }
@@ -463,7 +479,7 @@ func (s *State) apply(q request, out *response) error {
 			}
 			out.Text = &text
 			if q.Op == "snapshot" {
-				return s.snapshot(n, q.Clear, out)
+				return s.snapshot(n, q, out)
 			}
 		}
 		return nil

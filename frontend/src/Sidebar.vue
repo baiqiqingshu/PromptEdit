@@ -438,7 +438,9 @@ async function submit() {
         <span v-else class="arrow"></span>
         <input v-if="multi" type="checkbox" :checked="checked.has(node.id)" :indeterminate="partial.has(node.id)"
           :aria-label="`选择${node.title || '未命名'}`" :disabled="busy" @change="checkNode(node)" />
-        <button class="node" :title="node.title" :aria-current="node.id === selected?.id" @click="multi ? checkNode(node) : select(node.id)">
+        <button class="node" :title="node.title" :aria-current="node.id === selected?.id"
+          @click="multi ? checkNode(node) : $event.detail < 2 && select(node.id)"
+          @dblclick="!multi && branch && node.kind === 'topic' && toggle(node.id)">
           <component :is="node.kind === 'topic' ? (open ? FolderOpen : Folder) : FileText" :size="16" />
           <span class="truncate">{{ node.title || '未命名' }}</span>
         </button>

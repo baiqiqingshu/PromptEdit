@@ -29,13 +29,20 @@ const rich = ref(null)
 const skillMenu = ref(null)
 const modeKey = 'prompttree.bodyMode'
 const source = ref(false)
+const keepLines = ref(0)
 try {
   source.value = localStorage.getItem(modeKey) === 'source'
 } catch {
   // Storage may be disabled in the webview.
 }
 const titleModel = computed({ get: () => selected.value.title, set: title => patch({ title }) })
-const bodyModel = computed({ get: () => selected.value.body, set: body => patch({ body }) })
+const bodyModel = computed({
+  get: () => selected.value.body,
+  set(text) {
+    if (body.value && keepLines.value) trackSourceEdit(text)
+    patch({ body: text })
+  }
+})
 const tagInput = ref(null)
 const adding = ref(false)
 const narrow = ref(false)
@@ -127,10 +134,88 @@ function focusBody() {
   editor?.focus()
 }
 
+function sourceCaret(field) {
+  return field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd
+}
+
+const keptSource = computed(() => {
+  if (!keepLines.value) return ''
+  const text = bodyModel.value.replace(/\r\n?/g, '\n')
+  let end = 0
+  for (let i = 0; i < keepLines.value; i++) {
+    const newline = text.indexOf('\n', end)
+    if (newline < 0) break
+    end = newline + 1
+  }
+  return text.slice(0, end)
+})
+
+// Mirror only complete retained lines so its bottom border follows soft wraps.
+const sourceMirror = ref(null)
+function scrollSource() {
+  sourceMirror.value.style.transform = `translateY(${-body.value.scrollTop}px)`
+}
+
+watch(body, (field, _, onCleanup) => {
+  if (!field) return
+  const resize = new ResizeObserver(() => {
+    if (field !== body.value) return
+    const style = getComputedStyle(field)
+    Object.assign(sourceMirror.value.style, {
+      width: `${field.clientWidth}px`,
+      top: `${field.clientTop + parseFloat(style.paddingTop)}px`,
+      letterSpacing: style.letterSpacing,
+      whiteSpace: style.whiteSpace, overflowWrap: style.overflowWrap, tabSize: style.tabSize
+    })
+    scrollSource()
+  })
+  resize.observe(field)
+  onCleanup(() => resize.disconnect())
+}, { flush: 'post' })
+
+function trackSourceEdit(text) {
+  const prefix = keptSource.value
+  const previous = bodyModel.value.replace(/\r\n?/g, '\n')
+  const caret = body.value.selectionEnd
+  // The caret ends the replacement. Match from there rather than diffing
+  // identical blank lines on opposite sides of the separator.
+  const oldEnd = previous.length - (text.length - caret)
+  // Code-block insertion leaves the caret inside the replacement.
+  if (oldEnd < prefix.length && (!text.startsWith(prefix) ||
+      (oldEnd >= 0 && previous.slice(oldEnd) === text.slice(caret)))) {
+    const delta = text.split('\n').length - previous.split('\n').length
+    keepLines.value = Math.max(0, keepLines.value + delta)
+  } else if (!text.startsWith(prefix)) {
+    // A selection deleted the separator itself: snap to the merged line.
+    keepLines.value = text.slice(0, caret).split('\n').length - 1
+  }
+}
+
+function sourceKey(event) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'a') {
+    return codeBlockKey(event, insertSourceCode)
+  }
+  if (!keepLines.value) return
+  event.preventDefault()
+  const field = body.value
+  const split = keptSource.value.length
+  if (sourceCaret(field) < split) field.setSelectionRange(0, split - 1)
+  else field.setSelectionRange(split, field.value.length)
+}
+
+function moveKeepLine(reset) {
+  const field = body.value
+  keepLines.value = reset ? 0 : field
+    ? field.value.slice(0, sourceCaret(field)).split('\n').length - 1
+    : rich.value.currentLine()
+  focusBody()
+}
+
 function skillContext() {
   if (!current() || historyOpen.value || clearing.value) return
   if (!source.value) return rich.value?.skillCursor()
-  return sourceSkillCursor(body.value, body => patch({ body }))
+  return sourceSkillCursor(body.value, text => { bodyModel.value = text })
 }
 
 function setSource(enabled) {
@@ -198,14 +283,14 @@ function writeTemplate(text, pos) {
   const field = body.value
   field.focus()
   field.setRangeText(text, pos ?? field.selectionStart, pos ?? field.selectionEnd, 'end')
-  patch({ body: field.value })
+  bodyModel.value = field.value
 }
 
 function insertSourceCode() {
   const field = body.value
   if (!field || historyOpen.value || !canInsertTemplate()) return
   if (!wrapSourceCode(field)) return notify('光标或选区边界已在代码块内')
-  patch({ body: field.value })
+  bodyModel.value = field.value
 }
 
 function dropPaths(x, y, paths) {
@@ -226,7 +311,7 @@ function insertPaths(paths, pos) {
   const field = body.value
   if (!field) return
   insertSourcePaths(field, paths, pos)
-  patch({ body: field.value })
+  bodyModel.value = field.value
 }
 
 function selectionPosition(field) {
@@ -339,6 +424,7 @@ function acceptChange() {
   if (!current() || before !== bodyModel.value || revision !== state.value.revision) {
     return notify('工作区已变化，请重新确认')
   }
+  keepLines.value = 0
   patch({ body: item.body })
   setSource(source.value)
   notify('已应用正文原稿')
@@ -354,10 +440,22 @@ async function action(type) {
       const before = bodyModel.value
       await flush()
       if (!current() || before !== bodyModel.value) return
-      await run({ op: 'snapshot', id, clear: true }, state.value.revision)
+      const retained = keepLines.value
+      await run({ op: 'snapshot', id, clear: true, keepLines: retained }, state.value.revision)
       clearing.value = false
-      if (current()) setSource(source.value)
-      return notify('已保存版本并清空正文')
+      historyOpen.value = false
+      await nextTick()
+      if (current()) {
+        if (!retained) focusBody()
+        else if (!source.value) rich.value.focusEnd()
+        else {
+          const field = body.value
+          field.focus()
+          field.setSelectionRange(field.value.length, field.value.length)
+          field.scrollTop = field.scrollHeight
+        }
+      }
+      return notify(retained ? `已保存版本并保留前 ${retained} 行` : '已保存版本并清空正文')
     }
     const op = type === 'preview' ? 'preview' : 'snapshot'
     const result = await run({ op, id })
@@ -441,7 +539,7 @@ async function action(type) {
             </div>
             <div class="actions">
               <button :title="shortcutTitle('save', '快速存版本')" :disabled="busy" @click="action('save')"><BookmarkPlus />存版本</button>
-              <button class="clear" title="保存版本并清空正文" :disabled="busy || !clean(bodyModel)" @click="action('clear')">保存并清空</button>
+              <button class="clear" title="保存版本并清空不清空线下方的正文" :disabled="busy || !clean(bodyModel)" @click="action('clear')">保存并清空</button>
               <button class="outline" :disabled="busy" @click="action('preview')"><Eye />预览</button>
               <button class="primary copy" :class="{ done: copied }" :title="shortcutTitle('copy', '复制拼接内容并保存版本')"
                 :aria-label="copied ? '已复制' : '复制'" :aria-disabled="busy" @click="action('copy')">
@@ -452,13 +550,21 @@ async function action(type) {
           </div>
         </div>
         <HistoryDialog v-if="historyOpen" @close="setSource(source)" @apply="confirmChange" @copy="copyOriginal" />
-        <RichBody v-if="!source" v-show="!historyOpen" task v-model="bodyModel" ref="rich" @paste.capture="pasteBody" />
-        <textarea v-else v-show="!historyOpen" ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
-          @keydown="codeBlockKey($event, insertSourceCode)"
-          @paste.capture="pasteBody"
-          placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
+        <RichBody v-if="!source" v-show="!historyOpen" task v-model="bodyModel" v-model:keep-lines="keepLines" ref="rich" @paste.capture="pasteBody" />
+        <div v-else v-show="!historyOpen" class="source-body">
+          <textarea ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
+            @keydown="sourceKey" @scroll="scrollSource"
+            @paste.capture="pasteBody"
+            placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
+          <div ref="sourceMirror" class="source-mirror" aria-hidden="true">{{ keptSource }}</div>
+        </div>
         <ImageLinks v-if="source && !historyOpen" :text="bodyModel" />
         <footer>
+          <template v-if="!historyOpen">
+            <button type="button" title="将不清空线移至当前行上方" @mousedown.prevent @click="moveKeepLine(false)">设置不清空线</button>
+            <button v-if="keepLines" type="button" title="将不清空线移回顶部，保留 0 行" @mousedown.prevent @click="moveKeepLine(true)">重置</button>
+            <span>保留 {{ keepLines }} 行</span>
+          </template>
           <button v-if="source && !historyOpen" type="button" :title="codeBlockTitle()"
             @mousedown.prevent @click="insertSourceCode"><SquareCode />多行代码块</button>
           <span>{{ selected.body.length.toLocaleString() }} 字符</span>
@@ -577,6 +683,12 @@ input, textarea {
 .mode { display: flex; padding: 2px; background: var(--panel); border-radius: 9px; margin-right: auto; }
 .mode button { height: 28px; border-radius: 7px; padding-inline: 10px; }
 .mode button[aria-pressed=true] { background: var(--paper); color: var(--accent); box-shadow: 0 1px 4px #20335420; font-weight: 600; }
+.source-body { position: relative; display: flex; flex: 1; min-height: 150px; overflow: clip; }
+.source-mirror {
+  position: absolute; left: 0; pointer-events: none; user-select: none;
+  font: var(--body-size)/var(--body-leading) var(--user-text-font, Consolas, monospace);
+  color: transparent; border-bottom: 1px dashed var(--accent); opacity: .65;
+}
 textarea {
   --wails-drop-target: drop; flex: 1; min-height: 150px; resize: none;
   font: 15px/1.9 Consolas, monospace; padding-block: 18px; user-select: text; border-top: 1px solid var(--line);
@@ -585,14 +697,15 @@ textarea.wails-drop-target-active { background: var(--soft); outline: 1px dashed
 ::placeholder { color: var(--muted); opacity: .75; }
 footer { font-size: 12px; color: var(--muted); padding: 13px 0; border-top: 1px solid var(--line); flex-wrap: wrap; gap: 14px; }
 footer span:last-child { margin-left: auto; gap: 4px; }
+footer button { height: 26px; padding: 0 4px; font-size: inherit; }
 footer svg { color: var(--accent); }
 .templates { display: flex; width: 282px; min-height: 0; background: var(--panel); flex-shrink: 0; }
 .shade { position: absolute; inset: 0; background: #15223d26; z-index: 1; }
 .template-drag :is(.shade, .floating) { opacity: 0; pointer-events: none; }
-.template-drag .draft > textarea, .template-drag :deep(.rich-body .scroll) {
+.template-drag .source-body textarea, .template-drag :deep(.rich-body .scroll) {
   outline: 1px dashed var(--accent); outline-offset: -1px;
 }
-.drop-ready > textarea, .drop-ready :deep(.rich-body .scroll) { background: var(--soft); }
+.drop-ready .source-body textarea, .drop-ready :deep(.rich-body .scroll) { background: var(--soft); }
 .drop-caret {
   position: fixed; pointer-events: none; z-index: 10; width: 3px; min-height: 12px;
   background: var(--accent); border-radius: 2px;
