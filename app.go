@@ -18,10 +18,11 @@ type App struct {
 	dirty         atomic.Bool
 	templateDirty atomic.Bool
 
-	storageMu   sync.Mutex
-	location    store.Location
-	locationErr error
-	windows     windowCommands
+	storageMu    sync.Mutex
+	location     store.Location
+	locationErr  error
+	existingOnly bool
+	windows      windowCommands
 
 	backupMu     sync.Mutex
 	backupCtx    context.Context
@@ -30,10 +31,13 @@ type App struct {
 	backupDone   chan struct{}
 }
 
+const existingWindowArg = "--existing-workspace"
+
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.storageMu.Lock()
 	a.location, a.locationErr = store.ResolveLocation()
+	a.existingOnly = len(os.Args) == 2 && os.Args[1] == existingWindowArg
 	a.windows.gate = make(chan struct{}, 1)
 	a.storageMu.Unlock()
 	a.startBackups(ctx)
@@ -54,10 +58,8 @@ func (a *App) Run(request string) (string, error) {
 		return "", a.locationErr
 	}
 	// An unplugged drive must not be replaced by a fresh example workspace.
-	if a.location.Mode == "custom" {
-		if _, err := os.Stat(filepath.Join(a.location.Dir, "workspace.json")); err != nil {
-			return "", err
-		}
+	if a.existingOnly || a.location.Mode == "custom" {
+		return store.RunExistingAt(a.location.Dir, request)
 	}
 	return store.RunAt(a.location.Dir, request)
 }
@@ -71,7 +73,36 @@ func (a *App) StorageInfo() (store.Location, error) {
 	return a.location, a.locationErr
 }
 
+func (a *App) CheckWorkspace(dir string) error {
+	return store.CheckWorkspace(dir)
+}
+
+func (a *App) OpenWorkspaceWindow(dir string) error {
+	if err := a.CheckWorkspace(dir); err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, existingWindowArg)
+	cmd.Env = append(os.Environ(), "PROMPTTREE_HOME="+filepath.Clean(dir))
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
 func (a *App) ChangeStorage(mode, dir string, copyCurrent bool) (store.Location, error) {
+	return a.changeStorage(mode, dir, copyCurrent, false)
+}
+
+func (a *App) SwitchWorkspace(mode, dir string) (store.Location, error) {
+	return a.changeStorage(mode, dir, false, true)
+}
+
+func (a *App) changeStorage(mode, dir string, copyCurrent, existingOnly bool) (store.Location, error) {
 	a.backupMu.Lock()
 	defer a.backupMu.Unlock()
 	a.storageMu.Lock()
@@ -87,11 +118,18 @@ func (a *App) ChangeStorage(mode, dir string, copyCurrent bool) (store.Location,
 	if a.locationErr != nil && (a.location.Mode != "custom" || copyCurrent) {
 		return store.Location{}, a.locationErr
 	}
-	next, err := store.ChangeLocation(a.location, mode, dir, copyCurrent)
+	var next store.Location
+	var err error
+	if existingOnly {
+		next, err = store.SwitchLocation(a.location, mode, dir)
+	} else {
+		next, err = store.ChangeLocation(a.location, mode, dir, copyCurrent)
+	}
 	if err != nil {
 		return store.Location{}, err
 	}
 	a.location = next
+	a.existingOnly = existingOnly
 	a.locationErr = nil
 	a.wakeBackup()
 	return next, nil

@@ -6,9 +6,12 @@ import ImageLinks from './ImageLinks.vue'
 import { pasteImages } from './imagePaste.js'
 import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-vue-next'
 import { templateMoveRequest, useTemplateTree } from './templateTree.js'
+import { readSession, writeSession } from './session.js'
 
 const emit = defineEmits(['close', 'dirty', 'createTopic'])
 const { state, run, notify } = inject('workspace')
+const selectionKey = 'lastTemplateId'
+const templateList = ref(null)
 const titleField = ref(null)
 const rich = ref(null)
 const sourceField = ref(null)
@@ -58,13 +61,19 @@ function edit(item, newFolder = false, target = '') {
   original.value = item ? { ...item } : null
   folder.value = item ? item.kind === 'folder' : newFolder
   parentId.value = initialParent.value = item ? item.parentId || '' : target
-  if (item) reveal(item.id)
   title.value = item?.title ?? ''
   body.value = item?.body ?? ''
-  if (!item) nextTick(() => titleField.value?.focus())
+  if (!item) {
+    nextTick(() => titleField.value?.focus())
+    return
+  }
+  writeSession(selectionKey, item.id)
+  reveal(item.id)
+  nextTick(() => templateList.value?.querySelector('.entry.current')?.scrollIntoView({ block: 'nearest' }))
 }
 
-edit(templates.value[0])
+const lastId = readSession(selectionKey, '')
+edit(templates.value.find(item => item.id === lastId) ?? templates.value[0])
 watch(dirty, value => emit('dirty', value), { immediate: true })
 
 async function requestClose() {
@@ -282,7 +291,7 @@ async function handleDrag(event, target) {
             <button title="在根目录新建目录" :disabled="busy" @click="choose(null, true)"><FolderPlus :size="16" /></button>
             <button class="create" title="在根目录新建模板" :disabled="busy" @click="choose(null)"><Plus :size="17" /></button>
           </div>
-          <div class="list" @dragover.self="handleDrag($event)" @drop.self="handleDrag($event)" @dragleave="leaveTarget">
+          <div ref="templateList" class="list" @dragover.self="handleDrag($event)" @drop.self="handleDrag($event)" @dragleave="leaveTarget">
             <div v-for="item in results" :key="item.id" class="entry"
               :class="{ current: original?.id === item.id, dragging: dragging?.id === item.id, inside: inside === item.id,
                 before: dropTarget?.beforeId === item.id, after: dropTarget?.afterId === item.id }"

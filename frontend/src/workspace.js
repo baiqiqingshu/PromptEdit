@@ -1,4 +1,5 @@
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { readSession, storageInfo, writeSession } from './session.js'
 
 const emptyState = () => ({ revision: 0, nodes: [], templates: [], history: [] })
 const find = (data, id) => data.nodes.find(node => node.id === id)
@@ -7,6 +8,11 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 export function useWorkspace(confirmClose) {
   const state = ref(emptyState())
   const current = ref('')
+  const tabIds = shallowRef([])
+  const tabs = computed(() => {
+    const byId = new Map(state.value.nodes.map(node => [node.id, node]))
+    return tabIds.value.map(id => byId.get(id)).filter(Boolean)
+  })
   const selected = computed(() => find(state.value, current.value) ?? null)
   const ready = ref(false)
   const closing = ref(false)
@@ -20,10 +26,34 @@ export function useWorkspace(confirmClose) {
   let dirty = false
   let polling = false
   let confirming = false
-  let switching = false
+  const switching = ref(false)
   let awaitingReload = false
   let debounce, toast, poll, unsubscribe
   const app = () => window.go.main.App
+
+  watch([current, tabIds], ([active, ids]) => {
+    if (ready.value) writeSession('tabs', { active, ids })
+  })
+
+  function activate(id) {
+    if (id && !tabIds.value.includes(id)) tabIds.value = [...tabIds.value, id]
+    current.value = id
+  }
+
+  function reconcileTabs(nodes) {
+    const session = ready.value ? null : readSession('tabs', null)
+    const restore = Array.isArray(session?.ids)
+    const ids = restore ? session.ids : tabIds.value
+    const active = restore ? session.active : current.value
+    const valid = new Set(nodes.map(node => node.id))
+    const remaining = [...new Set(ids.filter(id => valid.has(id)))]
+    if (restore || remaining.length !== ids.length) tabIds.value = remaining
+    if (valid.has(active)) activate(active)
+    else if (remaining.length) activate(remaining.at(-1))
+    else if (!ready.value && !(restore && !ids.length && active === '')) {
+      activate((nodes.find(node => node.kind === 'task') ?? nodes[0])?.id ?? '')
+    } else activate('')
+  }
 
   function notify(text) {
     clearTimeout(toast)
@@ -66,15 +96,14 @@ export function useWorkspace(confirmClose) {
 
   // Keep the server snapshot separate from the optimistic node shown to Vue.
   function publish(data) {
+    const snapshotChanged = data !== saved
     saved = data
     state.value = draft ? {
       ...data,
       nodes: data.nodes.map(node => node.id === draft.id
         ? { ...node, ...draft.fields } : node),
     } : data
-    if (!selected.value) {
-      current.value = (data.nodes.find(node => node.kind === 'task') ?? data.nodes[0])?.id ?? ''
-    }
+    if (snapshotChanged) reconcileTabs(data.nodes)
     ready.value = true
     error.value = ''
   }
@@ -94,7 +123,7 @@ export function useWorkspace(confirmClose) {
   }
 
   function patch(fields) {
-    if (!selected.value || closing.value || switching || awaitingReload) return
+    if (!selected.value || closing.value || switching.value || awaitingReload) return
     const id = current.value
     // Replace rather than mutate: an in-flight save holds the previous draft.
     draft = { id, fields: { ...draft?.fields, ...JSON.parse(JSON.stringify(fields)) } }
@@ -141,18 +170,22 @@ export function useWorkspace(confirmClose) {
 
   const flush = () => enqueue(drain)
 
-  function changeStorage(mode, dir, copyCurrent) {
+  async function changeStorage(mode, dir, copyCurrent, existingOnly = false) {
+    if (switching.value || closing.value || conflict.value) throw new Error('当前无法切换工作区')
+    document.activeElement?.blur?.()
+    switching.value = true
     return enqueue(async () => {
-      switching = true
       try {
         await drain()
         await dirtyQueue
-        const location = await app().ChangeStorage(mode, dir, copyCurrent)
+        const location = existingOnly
+          ? await app().SwitchWorkspace(mode, dir)
+          : await app().ChangeStorage(mode, dir, copyCurrent)
         awaitingReload = true
         clearInterval(poll)
         return location
       } finally {
-        switching = false
+        switching.value = awaitingReload
       }
     })
   }
@@ -160,7 +193,18 @@ export function useWorkspace(confirmClose) {
   function select(id) {
     return enqueue(async () => {
       while (draft) await drain()
-      if (find(saved, id)) current.value = id
+      if (find(saved, id)) activate(id)
+    })
+  }
+
+  function closeTab(id) {
+    return enqueue(async () => {
+      while (draft) await drain()
+      const index = tabIds.value.indexOf(id)
+      if (index < 0) return
+      const ids = tabIds.value.filter(item => item !== id)
+      tabIds.value = ids
+      if (current.value === id) activate(ids[index] ?? ids[index - 1] ?? '')
     })
   }
 
@@ -227,7 +271,7 @@ export function useWorkspace(confirmClose) {
   }
 
   async function close() {
-    if (confirming || closing.value || awaitingReload) return
+    if (confirming || closing.value || switching.value || awaitingReload) return
     confirming = true
     try {
       if (confirmClose && await confirmClose() !== true) return
@@ -245,6 +289,10 @@ export function useWorkspace(confirmClose) {
 
   onMounted(() => {
     unsubscribe = window.runtime?.EventsOn('flush-before-close', close)
+    enqueue(async () => {
+      try { storageInfo.value = await app().StorageInfo() }
+      catch { storageInfo.value = null }
+    })
     refresh()
     poll = setInterval(() => {
       if (polling || closing.value || conflict.value) return
@@ -262,6 +310,6 @@ export function useWorkspace(confirmClose) {
 
   return {
     workspace: { state, selected, select, run, createNode, patch, flush, notify, changeStorage },
-    ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty,
+    ready, closing, switching, tabs, closeTab, message, error, conflict, resolve, refresh, setTemplateDirty,
   }
 }

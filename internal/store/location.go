@@ -126,6 +126,14 @@ func ResolveLocation() (Location, error) {
 // ChangeLocation does not require resolving the old config again: an explicit
 // switch without copying can recover from a broken config or offline drive.
 func ChangeLocation(current Location, mode, dir string, copyCurrent bool) (Location, error) {
+	return changeLocation(current, mode, dir, copyCurrent, false)
+}
+
+func SwitchLocation(current Location, mode, dir string) (Location, error) {
+	return changeLocation(current, mode, dir, false, true)
+}
+
+func changeLocation(current Location, mode, dir string, copyCurrent, existingOnly bool) (Location, error) {
 	if current.Mode == "env" || os.Getenv("PROMPTTREE_HOME") != "" {
 		return current, errors.New("请先取消 PROMPTTREE_HOME 并重启程序")
 	}
@@ -157,7 +165,10 @@ func ChangeLocation(current Location, mode, dir string, copyCurrent bool) (Locat
 	default:
 		return current, errors.New("未知存储模式")
 	}
-	if err := prepareWorkspace(current, next, copyCurrent); err != nil {
+	if existingOnly && (!filepath.IsAbs(dir) || filepath.Clean(dir) != next.Dir) {
+		return current, errors.New("工作区目录与存储模式不匹配")
+	}
+	if err := prepareWorkspace(current, next, copyCurrent, existingOnly); err != nil {
 		return current, err
 	}
 	if mode == "portable" {
@@ -168,8 +179,10 @@ func ChangeLocation(current Location, mode, dir string, copyCurrent bool) (Locat
 		}
 		return next, nil
 	}
-	if err := os.MkdirAll(next.DefaultDir, 0700); err != nil {
-		return current, err
+	if !existingOnly || mode != "default" {
+		if err := os.MkdirAll(next.DefaultDir, 0700); err != nil {
+			return current, err
+		}
 	}
 	if err := saveJSON(filepath.Join(next.DefaultDir, "storage.json"), cfg); err != nil {
 		return current, fmt.Errorf("保存存储配置失败：%w", err)
@@ -188,7 +201,7 @@ func ChangeLocation(current Location, mode, dir string, copyCurrent bool) (Locat
 	return next, nil
 }
 
-func prepareWorkspace(current, next Location, copyCurrent bool) error {
+func prepareWorkspace(current, next Location, copyCurrent, existingOnly bool) error {
 	var data []byte
 	if copyCurrent {
 		if current.Dir == "" {
@@ -205,7 +218,11 @@ func prepareWorkspace(current, next Location, copyCurrent bool) error {
 			return fmt.Errorf("读取源工作区失败：%w", err)
 		}
 	}
-	if err := os.MkdirAll(next.Dir, 0700); err != nil {
+	if existingOnly {
+		if err := checkWorkspaceFile(next.Dir); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(next.Dir, 0700); err != nil {
 		return err
 	}
 	release, err := lockWorkspace(next.Dir)
@@ -238,7 +255,7 @@ func prepareWorkspace(current, next Location, copyCurrent bool) error {
 		f.Close()
 		return os.Remove(f.Name())
 	}
-	if !errors.Is(err, os.ErrNotExist) {
+	if existingOnly || !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if !copyCurrent {

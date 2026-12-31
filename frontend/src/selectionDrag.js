@@ -66,8 +66,7 @@ export function selectionDrag() {
   }
 
   function destination(view, event) {
-    if (!source || (source.items && !event.ctrlKey) ||
-        !view.dragging || view.dragging.node || !view.editable || view.composing ||
+    if (!source || !view.dragging || view.dragging.node || !view.editable || view.composing ||
         source.doc !== view.state.doc || !source.selection.eq(view.state.selection) ||
         !event.dataTransfer || Array.from(event.dataTransfer.types).some(
           type => type !== 'text/plain' && type !== 'text/html')) return
@@ -85,13 +84,7 @@ export function selectionDrag() {
       const { doc, selection } = view.state
       if (view.editable && !view.composing && event.dataTransfer &&
           selection instanceof TextSelection && !selection.empty) {
-        const items = selectedItems(selection)
-        if (items && !event.ctrlKey) {
-          event.preventDefault()
-          view.dragging = null
-          return true
-        }
-        source = { doc, selection, items }
+        source = { doc, selection, items: selectedItems(selection) }
       }
       // Let ProseMirror finish mouse tracking and populate view.dragging.
       return false
@@ -99,14 +92,9 @@ export function selectionDrag() {
     dragover(view, event) {
       const target = destination(view, event)
       show(view, target?.row ? target : null)
-      if (source?.items && !event.ctrlKey) {
-        event.preventDefault()
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
-        return true
-      }
-      if (!target?.row) return false
+      if (!source?.items) return false
       event.preventDefault()
-      event.dataTransfer.dropEffect = 'move'
+      if (event.dataTransfer) event.dataTransfer.dropEffect = target?.row ? 'move' : 'none'
       return true
     },
     dragleave(view) {

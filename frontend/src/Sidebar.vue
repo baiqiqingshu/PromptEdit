@@ -13,6 +13,8 @@ import {
   Tags, Trash2, X
 } from 'lucide-vue-next'
 import UpdatedDateFilter from './UpdatedDateFilter.vue'
+import WorkspaceSwitcher from './WorkspaceSwitcher.vue'
+import { storageInfo, readSession, writeSession } from './session.js'
 
 defineEmits(['templates', 'storage'])
 const { state, selected, select, run, createNode, flush } = inject('workspace')
@@ -34,7 +36,8 @@ function ancestors(node) {
 
 const query = ref('')
 const tag = ref('')
-const updatedDate = ref({ preset: 'all', start: '', end: '' })
+const defaultDate = () => ({ preset: 'all', start: '', end: '' })
+const updatedDate = ref(defaultDate())
 function localDay(date) {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
@@ -64,11 +67,37 @@ const filtering = computed(() => !!(query.value.trim() || tag.value || dateRange
 const collapsed = ref(new Set())
 const filteredCollapsed = ref(new Set())
 const hiddenBranches = computed(() => filtering.value ? filteredCollapsed.value : collapsed.value)
-watch([query, tag, dateRange], () => filteredCollapsed.value.clear())
-watch(tags, list => { if (!list.includes(tag.value)) tag.value = '' })
+const revealedId = ref('')
+watch([query, tag, dateRange], () => {
+  revealedId.value = ''
+  filteredCollapsed.value.clear()
+}, { flush: 'sync' })
+watch(tags, (list, previous) => {
+  if (previous.includes(tag.value) && !list.includes(tag.value)) tag.value = ''
+})
+watch(storageInfo, info => {
+  if (!info) return
+  const saved = readSession('sidebar', {}) || {}
+  query.value = typeof saved.query === 'string' ? saved.query : ''
+  tag.value = typeof saved.tag === 'string' ? saved.tag : ''
+  const date = saved.updatedDate
+  updatedDate.value = ['all', 'today', '3', '7', 'custom'].includes(date?.preset)
+    ? { preset: date.preset, start: date.start || '', end: date.end || '' }
+    : defaultDate()
+  revealedId.value = ''
+  collapsed.value = new Set(Array.isArray(saved.collapsed) ? saved.collapsed : [])
+  filteredCollapsed.value = new Set(Array.isArray(saved.filteredCollapsed) ? saved.filteredCollapsed : [])
+}, { immediate: true, flush: 'sync' })
+watch([query, tag, updatedDate, collapsed, filteredCollapsed], () => {
+  if (!storageInfo.value) return
+  writeSession('sidebar', {
+    query: query.value, tag: tag.value, updatedDate: updatedDate.value,
+    collapsed: [...collapsed.value], filteredCollapsed: [...filteredCollapsed.value]
+  })
+}, { deep: true })
 function reset() {
   query.value = tag.value = ''
-  updatedDate.value = { preset: 'all', start: '', end: '' }
+  updatedDate.value = defaultDate()
 }
 function toggle(id) {
   const set = hiddenBranches.value
@@ -92,6 +121,11 @@ const matches = computed(() => {
     found.add(n.id)
     for (const p of ancestors(n)) found.add(p.id)
   }
+  const revealed = byId.value.get(revealedId.value)
+  if (revealed) {
+    found.add(revealed.id)
+    for (const p of ancestors(revealed)) found.add(p.id)
+  }
   return found
 })
 const rows = computed(() => {
@@ -111,13 +145,17 @@ const rows = computed(() => {
 const tree = ref(null)
 async function revealCurrent() {
   const node = selected.value
+  revealedId.value = ''
   if (!node) return
-  if (matches.value && !matches.value.has(node.id)) reset()
+  if (matches.value && !matches.value.has(node.id)) revealedId.value = node.id
   for (const p of ancestors(node)) hiddenBranches.value.delete(p.id)
   await nextTick()
   tree.value?.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
 }
-watch([() => selected.value?.id, () => selected.value?.parentId], revealCurrent, { immediate: true })
+watch([() => selected.value?.id, () => selected.value?.parentId], (_, [previousId]) => {
+  // 首次加载的默认选中项不应改变已恢复的筛选结果和折叠状态。
+  if (previousId) revealCurrent()
+})
 defineExpose({ revealCurrent })
 
 const popup = ref('')
@@ -326,10 +364,10 @@ function menu(event, node) {
   const top = context ? event.clientY : box.bottom + 4
   position.value = {
     left: Math.max(8, Math.min(left, window.innerWidth - 184)) + 'px',
-    top: Math.max(8, Math.min(top, window.innerHeight - 228)) + 'px'
+    top: Math.max(8, Math.min(top, window.innerHeight - (node ? 228 : 80))) + 'px'
   }
-  targetId.value = node.id
-  popup.value = 'node'
+  targetId.value = node?.id || ''
+  popup.value = node ? 'node' : 'root'
 }
 async function create(kind, parentId = '') {
   popup.value = ''
@@ -337,7 +375,7 @@ async function create(kind, parentId = '') {
   busy.value = true
   try {
     await createNode(kind, parentId)
-    reset()
+    await revealCurrent()
   } catch { /* App 已提示 */ }
   finally { busy.value = false }
 }
@@ -424,14 +462,14 @@ async function submit() {
       <button :disabled="busy || !checked.size" @click="prepareDelete"><Trash2 :size="14" />批量删除</button>
       <span>勾选父项将包含所有子项，包括隐藏项。</span>
     </div>
-    <nav ref="tree" aria-label="专题和任务" @scroll="popup = ''">
+    <nav ref="tree" aria-label="专题和任务" @scroll="popup = ''" @contextmenu.prevent="menu($event)">
       <div v-for="{ node, depth, branch, open } in rows" :key="node.id"
         class="row" :draggable="!busy && !multi"
         :class="[{ current: node.id === selected?.id, dragging: dragging === node.id }, hint?.id === node.id && hint.zone]"
         @dragstart="startDrag($event, node)" @dragend="endDrag" @dragleave="leaveTarget"
         @dragover="handleDrag($event, node)" @drop="handleDrag($event, node)"
         :style="{ '--indent': `${Math.min(depth, 7) * 11}px` }"
-        @contextmenu.prevent="menu($event, node)">
+        @contextmenu.stop.prevent="menu($event, node)">
         <button v-if="branch" class="arrow" :aria-expanded="open" :title="open ? '收起' : '展开'" @click="toggle(node.id)">
           <ChevronRight :size="14" :class="{ open }" />
         </button>
@@ -460,8 +498,13 @@ async function submit() {
     <footer>
       <button title="模板管理" aria-label="模板管理" @click="$emit('templates')"><LayoutTemplate :size="18" /><span class="fade">模板管理</span></button>
       <button title="字体、快捷键与存储" aria-label="字体、快捷键与存储" @click="$emit('storage')"><Database :size="18" /><span class="fade">字体、快捷键与存储</span></button>
+      <WorkspaceSwitcher :mini="mini" />
     </footer>
     <Teleport to="body">
+      <div v-if="popup === 'root'" class="popover node-menu" data-side-popup :style="position">
+        <button @click="create('topic')"><FolderPlus />新建根级专题</button>
+        <button @click="create('task')"><FilePlus2 />新建根级任务</button>
+      </div>
       <div v-if="popup === 'node' && target" class="popover node-menu" data-side-popup :style="position">
         <button @click="create('task', target.id)"><FilePlus2 />新建子任务</button>
         <button v-if="target.kind === 'topic'" @click="create('topic', target.id)"><FolderPlus />新建子专题</button>

@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, GitFork, Save, X } from 'lucide-vue-next'
 import Sidebar from './Sidebar.vue'
+import NodeTabs from './NodeTabs.vue'
 import Editor from './Editor.vue'
 import Topic from './Topic.vue'
 import TemplateManager from './TemplateManager.vue'
@@ -57,7 +58,7 @@ const opening = ref(false)
 const sidebarRef = ref(null)
 const editorRef = ref(null)
 const templateManager = ref(null)
-const { workspace, ready, closing, message, error, conflict, resolve, refresh, setTemplateDirty } =
+const { workspace, ready, closing, switching, tabs, closeTab, message, error, conflict, resolve, refresh, setTemplateDirty } =
   useWorkspace(confirmClose)
 const { state, selected, createNode, select, flush } = workspace
 const { rows: templateRows } = useTemplateTree(computed(() => state.value.templates))
@@ -66,6 +67,7 @@ const creating = ref(false)
 let composing = false
 
 function checkWindow() {
+  if (switching.value) throw new Error('正在切换工作区')
   if (closing.value) throw new Error('窗口正在关闭')
   if (conflict.value) throw new Error('请先处理草稿冲突')
   if (document.querySelector('dialog[open], [aria-modal="true"]')) throw new Error('请先关闭弹窗')
@@ -132,7 +134,7 @@ onMounted(() => { unsubscribe = window.runtime?.EventsOn?.('window-command', win
 onUnmounted(() => unsubscribe?.())
 
 async function openPage(name) {
-  if (opening.value || closing.value) return
+  if (opening.value || closing.value || switching.value) return
   opening.value = true
   try {
     await flush()
@@ -142,6 +144,15 @@ async function openPage(name) {
   } finally {
     opening.value = false
   }
+}
+
+async function useTab(id, close = false) {
+  if (opening.value || closing.value || switching.value || conflict.value) return
+  document.activeElement?.blur?.()
+  try {
+    if (close) await closeTab(id)
+    else await select(id)
+  } catch { /* 保存失败时保留当前编辑器，错误由队列显示 */ }
 }
 
 function closePage() {
@@ -187,7 +198,7 @@ async function create(kind, options) {
 </script>
 
 <template>
-  <div class="workspace" :class="{ frameless }" :inert="opening || closing || !!conflict"
+  <div class="workspace" :class="{ frameless }" :inert="opening || closing || switching || !!conflict"
     @dblclick="onWorkspaceDoubleClick"
     @compositionstart.capture="composing = true" @compositionend.capture="composing = false"
     @focusout.capture="composing = false">
@@ -198,13 +209,16 @@ async function create(kind, options) {
       :inert="creating" @dirty="setTemplateDirty" @close="closePage" @create-topic="createTopic" />
     <StorageSettings v-else-if="page === 'storage'" v-model:font="font" v-model:font-size="fontSize"
       class="pane" @close="closePage" />
-    <Editor v-else-if="selected?.kind === 'task'" ref="editorRef" :key="selected.id" class="pane" @templates="openPage('templates')" />
-    <Topic v-else-if="selected" :key="selected.id" class="pane" />
+    <div v-else-if="selected" class="documents pane">
+      <NodeTabs :tabs="tabs" :active="selected.id" @select="useTab" @close="useTab($event, true)" />
+      <Editor v-if="selected.kind === 'task'" ref="editorRef" :key="selected.id" class="pane" @templates="openPage('templates')" />
+      <Topic v-else :key="selected.id" class="pane" />
+    </div>
     <main v-else class="pane empty">
       <div class="mark" aria-hidden="true"><GitFork :size="42" /></div>
       <template v-if="ready">
-        <h1>创建第一个任务</h1>
-        <p>用任务编写提示词，或新建专题整理相关任务。</p>
+        <h1>{{ state.nodes.length ? '未打开标签' : '创建第一个任务' }}</h1>
+        <p>{{ state.nodes.length ? '从侧栏选择任务或专题。' : '用任务编写提示词，或新建专题整理相关任务。' }}</p>
         <div class="actions">
           <button class="primary" :disabled="creating" @click="create('task')"><FilePlus2 />新建任务</button>
           <button :disabled="creating" @click="create('topic')"><FolderPlus />新建专题</button>
@@ -213,7 +227,7 @@ async function create(kind, options) {
       <p v-else>{{ error ? '工作区暂时无法打开' : '正在打开工作区…' }}</p>
     </main>
   </div>
-  <WindowControls v-if="frameless" />
+  <WindowControls v-if="frameless" :class="{ compact: selected && !page }" :inert="switching" />
   <div v-if="conflict" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title"
     aria-describedby="conflict-description" class="veil">
     <section>
@@ -226,7 +240,7 @@ async function create(kind, options) {
       </div>
     </section>
   </div>
-  <div v-else-if="error" class="notice failure" role="alert">
+  <div v-else-if="error && !switching" class="notice failure" role="alert">
     <AlertCircle /><span>{{ error }}</span>
     <button @click="refresh()">刷新</button>
     <button class="dismiss" aria-label="关闭提示" @click="error = ''"><X /></button>
@@ -249,6 +263,11 @@ async function create(kind, options) {
 }
 .sidebar-slot > :deep(*) { height: 100%; }
 .pane { flex: 1; min-width: 0; min-height: 0; }
+.documents { display: flex; flex-direction: column; }
+.workspace, .compact { --tabs-height: 36px; }
+.window-controls.compact { height: var(--tabs-height); }
+.documents :deep(.editor > header .path) { overflow: hidden; }
+.documents :deep(.editor > header .tools) { flex: none; }
 .empty, .veil { display: grid; place-content: center; justify-items: center; }
 .empty { overflow: auto; padding: 24px 24px 9vh; text-align: center; }
 .mark {

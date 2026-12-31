@@ -19,11 +19,23 @@ func Run(requestJSON string) (string, error) {
 
 // RunAt serializes a transaction at the caller's pinned location.
 func RunAt(dir, requestJSON string) (string, error) {
+	return runAt(dir, requestJSON, false)
+}
+
+func RunExistingAt(dir, requestJSON string) (string, error) {
+	return runAt(dir, requestJSON, true)
+}
+
+func runAt(dir, requestJSON string, existingOnly bool) (string, error) {
 	var q request
 	if err := json.Unmarshal([]byte(requestJSON), &q); err != nil {
 		return "", fmt.Errorf("请求格式错误：%w", err)
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if existingOnly {
+		if err := checkWorkspaceFile(dir); err != nil {
+			return "", err
+		}
+	} else if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
 	release, err := lockWorkspace(dir)
@@ -35,7 +47,7 @@ func RunAt(dir, requestJSON string) (string, error) {
 	path := filepath.Join(dir, "workspace.json")
 	var s State
 	_, err = readWorkspace(path, &s)
-	fresh := errors.Is(err, os.ErrNotExist)
+	fresh := !existingOnly && errors.Is(err, os.ErrNotExist)
 	if fresh {
 		s = example()
 	} else if err != nil {
@@ -59,6 +71,28 @@ func RunAt(dir, requestJSON string) (string, error) {
 	}
 	result, err := json.Marshal(out)
 	return string(result), err
+}
+
+func checkWorkspaceFile(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return errors.New("工作区目录必须为绝对路径")
+	}
+	info, err := os.Lstat(filepath.Join(dir, "workspace.json"))
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("workspace.json 不是普通文件")
+	}
+	return nil
+}
+
+func CheckWorkspace(dir string) error {
+	if err := checkWorkspaceFile(dir); err != nil {
+		return err
+	}
+	_, err := readWorkspace(filepath.Join(dir, "workspace.json"), &State{})
+	return err
 }
 
 func lockWorkspace(dir string) (func(), error) {
