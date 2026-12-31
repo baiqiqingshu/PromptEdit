@@ -2,12 +2,12 @@
 import { nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { InputRule, Mark } from '@tiptap/core'
 import HardBreak from '@tiptap/extension-hard-break'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
+import { BulletList, TaskItem, TaskList } from '@tiptap/extension-list'
 import { Markdown } from '@tiptap/markdown'
 import { closeHistory } from '@tiptap/pm/history'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { AllSelection, Selection, TextSelection } from '@tiptap/pm/state'
-import { findWrapping } from '@tiptap/pm/transform'
+import { canJoin, findWrapping } from '@tiptap/pm/transform'
 import StarterKit from '@tiptap/starter-kit'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { Marked, Tokenizer } from 'marked'
@@ -19,7 +19,7 @@ import { ImagePathDecoration } from './imagePathDecoration.js'
 import { lineTargets } from './imagePaths.js'
 import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
 import { isDateShortcut, localDate } from './dateShortcut.js'
-import { normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
+import { bulletPrefix, normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 import { selectionDrag } from './selectionDrag.js'
 import KeepHandle from './KeepHandle.vue'
 import { atBoundaryStart, boundaryCoords, mapBoundary, maxKeepLines, nearestBoundary, selectRegion } from './richLines.js'
@@ -239,13 +239,15 @@ function pasteText(view, text, template = false, pos) {
   if (pos != null) tr.setSelection(Selection.near(doc.resolve(pos)))
   const { selection, storedMarks } = tr
   const { $from, $to } = selection
-  const inCode = $from.parent.type.spec.code && $from.sameParent($to)
+  const marks = storedMarks ?? $from.marks()
+  const inCodeBlock = $from.parent.type.spec.code && $from.sameParent($to)
+  const inCode = inCodeBlock || ($from.sameParent($to) && marks.some(mark => mark.type.spec.code))
   if (!inCode) text = normalizePrompt(text)
   const wholeBody = !inCode && selectsBody(tr)
-  const inlineMarker = !wholeBody && /^[ \t]*[-+*][ \t]*$/.test(text) &&
+  const inlineMarker = !wholeBody && bulletPrefix.test(text) &&
     $from.nodeBefore && $from.nodeBefore.type !== schema.nodes.hardBreak
   const parsed = !inCode && !inlineMarker && parseOrderedPrompt(editor.value.markdown, text, template)
-  const blank = doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph &&
+  const blank = !inCode && doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph &&
     !doc.firstChild.content.size && (!!parsed || !storedMarks?.length)
 
   // Replace block wrappers too when the entire body was selected.
@@ -269,14 +271,13 @@ function pasteText(view, text, template = false, pos) {
       })
       content = Fragment.fromArray(inline)
     }
-  } else if (inCode) {
+  } else if (inCodeBlock) {
     content = Fragment.from(schema.text(text.replace(/\r\n?/g, '\n')))
   } else {
     const nodes = []
-    const marks = wholeBody ? [] : storedMarks ?? $from.marks()
     text.split(/\r\n?|\n/).forEach((line, i) => {
       if (i) nodes.push(schema.nodes.hardBreak.create())
-      if (line) nodes.push(schema.text(line, marks))
+      if (line) nodes.push(schema.text(line, wholeBody ? [] : marks))
     })
     content = Fragment.fromArray(nodes)
   }
@@ -311,35 +312,70 @@ function blockBackspace(view, event) {
     atBoundaryStart(view.state, kept)
 }
 
+const VisualBulletList = BulletList.extend({
+  addInputRules() {
+    return [new InputRule({
+      // A second space may arrive separately, after the first one has
+      // already turned the marker into an empty bullet.
+      find: /^[ \u00a0\u3000]+$/,
+      handler({ state, range }) {
+        const { tr, schema } = state
+        const start = tr.doc.resolve(range.from)
+        if (start.parentOffset || start.end() !== range.to || start.depth < 3 ||
+            start.node(-2).type !== schema.nodes.bulletList || start.index(-1) !== 0 ||
+            tr.doc.rangeHasMark(range.from, range.to, schema.marks.code)) return null
+        tr.delete(range.from, range.to)
+      }
+    }), new InputRule({
+      // Tiptap also runs this after compositionend, when the committed
+      // text can already include both the separator and the item label.
+      find: /(?:^|(?<=\n))([ \u00a0]{0,3}[-+*][ \t\u00a0\u3000]+)[^\r\n]*$/,
+      handler({ state, range, match }) {
+        const { tr, schema } = state
+        const start = tr.doc.resolve(range.from)
+        const markerEnd = range.from + match[1].length
+        if (start.parent.type !== schema.nodes.paragraph ||
+            (start.parentOffset && start.nodeBefore?.type !== schema.nodes.hardBreak) ||
+            tr.doc.rangeHasMark(range.from, markerEnd, schema.marks.code)) return null
+
+        // Isolate just this visual line, replacing adjacent breaks with
+        // block boundaries. Keep the original inline nodes and their marks.
+        const tail = start.parent.textBetween(start.parentOffset, start.parent.content.size, '', '\n')
+        const next = tail.indexOf('\n')
+        if (next >= 0) {
+          const end = range.from + next
+          tr.delete(end, end + 1).split(end)
+        }
+        let pos = range.from
+        if (start.parentOffset) {
+          tr.delete(pos - 1, markerEnd).split(pos - 1)
+          pos++
+        } else {
+          tr.delete(pos, markerEnd)
+        }
+        const line = tr.doc.resolve(pos).blockRange()
+        const wrapping = line && findWrapping(line, schema.nodes.bulletList)
+        if (!wrapping) return null
+        tr.setSelection(TextSelection.create(tr.doc, pos + range.to - markerEnd))
+        tr.wrap(line, wrapping)
+        if (tr.doc.resolve(pos - 1).nodeBefore?.type === schema.nodes.bulletList &&
+            canJoin(tr.doc, pos - 1)) tr.join(pos - 1)
+      }
+    })]
+  }
+})
+
 const editor = useEditor({
   enableCoreExtensions: { clipboardTextSerializer: false },
   extensions: [
     StarterKit.configure({
-      hardBreak: false, trailingNode: false, underline: false,
+      bulletList: false, hardBreak: false, trailingNode: false, underline: false,
       link: { openOnClick: false, autolink: false, linkOnPaste: false }
     }),
     HardBreak.extend({
-      renderMarkdown: node => '\n' + (node.attrs?.indent ?? ''),
-      addInputRules() {
-        // StarterKit only wraps at the start of a paragraph. Shift+Enter
-        // and plain-text paste also create visual lines within a paragraph.
-        return [new InputRule({
-          find: /(?<=\n)[ \t]{0,3}[-+*][ \u00a0]$/,
-          handler({ state, range }) {
-            const { tr, schema } = state
-            const start = tr.doc.resolve(range.from)
-            if (start.parent.type !== schema.nodes.paragraph ||
-                start.nodeBefore?.type !== schema.nodes.hardBreak) return null
-            const split = range.from - 1
-            tr.delete(split, range.to).split(split)
-            const line = tr.doc.resolve(split + 2).blockRange()
-            const wrapping = line && findWrapping(line, schema.nodes.bulletList)
-            if (!wrapping) return null
-            tr.wrap(line, wrapping)
-          }
-        })]
-      }
+      renderMarkdown: node => '\n' + (node.attrs?.indent ?? '')
     }),
+    VisualBulletList,
     TaskList,
     TaskItem.configure({
       nested: true,

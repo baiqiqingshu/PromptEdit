@@ -23,8 +23,10 @@ export function normalizePrompt(text) {
   }).join('')
 }
 
+export const bulletPrefix = /^[ \u00a0]{0,3}[-+*](?:[ \t\u00a0\u3000]+|(?=\r?\n|$))/
+
 export function parseOrderedPrompt(markdown, text, force = false) {
-  if (!force && !/^ {0,3}(?:\d+[.)][ \t]+|[-+*](?:[ \t]|$)|`{3,}|~{3,})/m.test(text)) return null
+  if (!force && !/^[ \u00a0]{0,3}(?:\d+[.)][ \t]+|[-+*](?:[ \t\u00a0\u3000]|$)|`{3,}|~{3,})/m.test(text)) return null
   const content = []
   const source = []
   const lines = text.split(/\r\n?|\n/)
@@ -81,6 +83,9 @@ export function parseOrderedPrompt(markdown, text, force = false) {
     }
     fence = line.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? ''
     if (fence) hasFence = true
+    // WebView can use NBSP for repeated spaces; Chinese IMEs can commit
+    // a full-width separator. Normalize only the marker, never code or prose.
+    line = line.replace(bulletPrefix, prefix => prefix.replace(/[\u00a0\u3000]/g, ' '))
     // A bare dash (including a trimmed "- ") becomes a Setext underline
     // under prose or a parent item. Give it a temporary label so Marked
     // keeps the list structure, including any following children/siblings.
