@@ -8,6 +8,10 @@
 *.log
 
 # Local workspaces and storage preferences
+/.agents/skills/prompttree/prompttree-install.json
+/.agents/skills/prompttree/bin/*
+!/.agents/skills/prompttree/bin/PromptTree.exe
+!/.agents/skills/prompttree/bin/prompttree-cli.exe
 /data/
 /images/
 prompttree.portable

@@ -1,6 +1,6 @@
 ---
 name: prompttree
-description: 操作 PromptTree 内容和已打开的桌面窗口。查询、创建、编辑、移动专题与任务，管理标签、模板和版本；定位当前任务、切换窗口、打开指定任务或专题、刷新用户面板。用户要求“在 PromptTree 中修改、打开、切换、显示或刷新”时使用。
+description: 操作 PromptTree 内容，按用户要求启动自带桌面或控制已有窗口。查询、创建、编辑、移动专题与任务，管理标签、模板和版本；定位当前任务、切换窗口、打开指定任务或专题、刷新用户面板。用户要求“启动 PromptTree”或“在 PromptTree 中修改、打开、切换、显示或刷新”时使用。
 ---
 
 # PromptTree 本地操作
@@ -9,23 +9,50 @@ description: 操作 PromptTree 内容和已打开的桌面窗口。查询、创�
 
 ## 定位程序和工作区
 
-- 用户级：默认在 `%USERPROFILE%\.agents\skills\prompttree`。从本说明同目录的 `prompttree-install.json` 读取 `cliPath` 绝对路径，不复制程序，不从 PATH 搜索。程序已移动时，停止调用，请用户在可信项目或解压目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Skill.ps1` 重新同步。请勿手改安装记录；安装器按 SHA256 检查本说明，遇到记录缺失或本地修改不会覆盖，此时请用户先备份并移走原安装目录再安装。
-- 解压目录：本说明在 `skills/prompttree/SKILL.md`，程序在发布包根目录 `prompttree-cli.exe`。
-- 开发目录：本说明在 `.agents/skills/prompttree/SKILL.md`，程序在项目根目录下 `build/bin/prompttree-cli.exe`。
-- 数据目录优先级：`PROMPTTREE_HOME` 环境变量、exe 同级便携标记 `prompttree.portable` 指向的 `data`、用户存储设置中的自定义目录、默认 `%APPDATA%\PromptTree`。实际数据文件为该目录下的 `workspace.json`。使用与桌面端同目录的 CLI 和相同环境，不要自行更改标记或配置。切换工作区后重新 `list` 确认目标，不复用旧 ID 或版本号。`-file` 指向请求文件，不是数据文件。
+**独立 Skill**：下载后将整个 `prompttree` 目录解压到 `%USERPROFILE%\.agents\skills\` 即可使用。无需配置 PATH、安装记录、联网或编译工具。CLI 可独立运行，不需要启动桌面；桌面窗口需要 WebView2 运行时。
+
+```text
+prompttree/
+  SKILL.md
+  DAWNUI-LICENSE.md
+  bin/
+    PromptTree.exe
+    prompttree-cli.exe
+```
+
+只使用可信来源的程序，不从 PATH 或不明上级目录搜索。桌面和 CLI 必须取自同一目录并使用相同环境：
+
+- 独立 Skill 使用本说明同目录下的 `bin`。
+- 受管安装若有同目录的 `prompttree-install.json`，优先使用记录中 `cliPath` 指向的原 CLI，桌面也取自原 CLI 所在目录。原程序丢失时，先告知用户：内置副本可能访问不同于原便携目录的工作区。有内置副本时，核对目录或征得用户确认后才可改用它；否则请用户从可信来源恢复原程序或重新运行 `Install-Skill.ps1` 同步。不要手改记录。
+- 仅在确认完整桌面包根目录或开发项目的 `build\bin` 中同时存在 `PromptTree.exe` 和 `prompttree-cli.exe`，并核对过同目录的便携标记 `prompttree.portable` 是否存在后，才改用该目录。无受管记录时，不能仅凭 `.agents\skills\prompttree` 目录名判断程序来源；即使仓库没有 `build\bin`，也直接使用内置 `bin`。
+
+数据目录优先级：`PROMPTTREE_HOME` 环境变量、exe 同级存在 `prompttree.portable` 时的同级 `data`、用户存储设置中的自定义目录、默认 `%APPDATA%\PromptTree`。实际数据文件为该目录下的 `workspace.json`。不要自行更改标记或配置。切换程序来源或工作区后重新 `list` 确认目标，不复用旧 ID 或版本号。`-file` 指向请求文件，不是数据文件。
 
 ## PowerShell 中文输入
 
-以下默认使用用户级安装；自定义安装时将 `$skillDir` 改为本说明所在目录。直接使用解压包或开发目录时，用相应 CLI 绝对路径给 `$cli` 赋值，跳过读取安装记录。每次调用从标准输入读取一个 UTF-8 JSON 对象直到 EOF，或用 `-file` 读取一个 UTF-8 文件，两种输入均可带 UTF-8 BOM。标准输出为 JSON，失败时错误写入标准错误并以非零状态退出。
+以下默认使用用户级位置；其他位置只需将 `$skillDir` 改为本说明所在目录的绝对路径。保留内置 `bin`，仅在按上述规则确认要使用外部配对程序时，才将 `$binDir` 改为其所在目录的绝对路径。每次调用从标准输入读取一个 UTF-8 JSON 对象直到 EOF，或用 `-file` 读取一个 UTF-8 文件，两种输入均可带 UTF-8 BOM。标准输出为 JSON，失败时错误写入标准错误并以非零状态退出。
 
 ```powershell
 $skillDir = Join-Path $env:USERPROFILE '.agents\skills\prompttree'
+$binDir = Join-Path $skillDir 'bin'
+$allowBundled = $false  # 仅在原程序丢失且已核对目录或得到确认后改为 $true
 $record = Join-Path $skillDir 'prompttree-install.json'
-$cli = (Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).cliPath
-if ($cli -isnot [string] -or $cli -notmatch '^(?:[A-Z]:\\|\\\\)(?:.+\\)?prompttree-cli\.exe$' -or
-    -not (Test-Path -LiteralPath $cli -PathType Leaf)) {
-    throw '请从可信目录重新运行 Install-Skill.ps1'
+$cli = Join-Path $binDir 'prompttree-cli.exe'
+if (Test-Path -LiteralPath $record -ErrorAction Stop) {
+    $source = (Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).cliPath
+    if ($source -isnot [string] -or $source -notmatch '^(?:[A-Z]:\\|\\\\)(?:.+\\)?prompttree-cli\.exe$') {
+        throw '安装记录中的 cliPath 无效，请重新同步'
+    }
+    if (Test-Path -LiteralPath $source -PathType Leaf) {
+        $cli = $source
+    } elseif (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+        throw "原程序和内置 CLI 均不可用，请恢复 $source 或重新同步"
+    } elseif (-not $allowBundled) {
+        throw "找不到 $source。内置副本 $cli 可能不使用原便携工作区，请先核对目录或向用户确认"
+    }
 }
+if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw "找不到 CLI：$cli" }
+$desktop = Join-Path ([IO.Path]::GetDirectoryName($cli)) 'PromptTree.exe'
 
 # Windows PowerShell 5.1 的管道默认可能丢失中文；同时设置输入和输出编码。
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -68,9 +95,19 @@ $r.state.nodes | Select-Object id, kind, parentId, title
 | 版本标签 | `{"op":"historyTags","id":"版本ID","tags":["可用"]}` | 传完整标签数组，清空用 `[]`。 |
 | 删除单条版本 | `{"op":"deleteHistory","id":"版本ID","revision":12}` | 先核对任务、版本 ID 和时间，向用户确认删除范围。不可撤销，不改变当前正文。冲突后重新查询，不自动重试。 |
 
-## 操作已打开的桌面窗口
+## 按需启动和操作桌面窗口
 
 使用同工作区的 v0.7.0 或更新版桌面和 CLI。优先调用 `windows`，从 `windows` 数组读取 `pid`、当前节点 `id` 和页面 `page`，再用 `list` 关联标题、类型和路径。设置或模板页面可能仍保留后台选中的节点，不要直接将其当作用户正在编辑的任务。
+
+**不自动弹窗。** 仅当用户要求启动桌面或打开窗口时，才在没有匹配窗口的情况下启动上面选定的配套桌面。已有匹配窗口时优先复用。启动后等待窗口就绪，再用 `windows` 核对；若未出现，检查 WebView2 运行时，不反复启动。
+
+```powershell
+$views = (Invoke-PromptTree @{ op='windows' }).windows
+if (-not $views) {
+    if (-not (Test-Path -LiteralPath $desktop -PathType Leaf)) { throw "找不到配套桌面：$desktop" }
+    Start-Process -FilePath $desktop -WorkingDirectory ([IO.Path]::GetDirectoryName($desktop)) -ErrorAction Stop
+}
+```
 
 | 意图 | 请求示例 |
 | --- | --- |

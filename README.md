@@ -6,6 +6,8 @@
 
 解压 Windows x64 发布包，运行 `PromptTree.exe`。需要 Microsoft Edge WebView2 运行时。首次启动会看到演示内容，不会读取或迁移 Obsidian 笔记。
 
+**只想安装 Skill？** 从 [最新发布](https://github.com/baiqiqingshu/PromptTree/releases/latest) 下载 `PromptTree-Skill-v版本号-windows-amd64.zip` 即可。它包含完整桌面端和 CLI，不需要另下桌面包。
+
 左侧搜索框下的「更新日期」可以和关键词、标签一起使用。「近3天」指今天、昨天和前天，按本地日期计算。选「自定义」可指定起止日期，或只填一端。选「全部」只取消日期限制。结果会保留上级路径，方便定位任务。
 
 新建任务或专题不会取消筛选。右键单击导航树空白区域，可在根目录新建专题或任务。打开的任务和专题显示在顶部标签栏，切换前自动保存草稿。重启后按工作区恢复打开的标签、当前节点、筛选条件和目录折叠状态。
@@ -112,7 +114,21 @@ Windows 还会从当前用户的 `%APPDATA%\genmate\skills` 和 `%APPDATA%\genma
 - ZIP 包含已保存的 `workspace.json`（含节点、模板和历史）及 `images` 下的本地图片，不包含外部路径指向的附件、备份设置或未保存的编辑。备份未加密，不自动清理旧包，请注意权限及剩余空间。
 - 恢复时先退出所有实例，保留原数据副本，将 ZIP 解压到空目录，再用「直接切换」打开该工作区。图片使用绝对路径，恢复到不同位置时可能需要更新引用。
 
-### 安装与同步用户级 Skill
+### 只下载 Skill
+
+把独立 ZIP 解压到 `%USERPROFILE%\.agents\skills`，确认解压后为 `prompttree\SKILL.md` 和 `prompttree\bin\`，不要多套一层目录。也可以直接取用仓库的 `.agents/skills/prompttree` 或桌面包中的 `skills/prompttree` **整个文件夹**。只复制 `SKILL.md` 不包含程序。已有同名 Skill 时请先检查来源，避免覆盖自定义内容。
+
+刷新 Agent 的技能列表后即可使用。独立 Skill 无需安装脚本、配置 PATH 或联网下载程序。也可直接在 PowerShell 运行：
+
+```powershell
+$bin = Join-Path $env:USERPROFILE '.agents\skills\prompttree\bin'
+'{"op":"list"}' | & (Join-Path $bin 'prompttree-cli.exe')
+Start-Process -FilePath (Join-Path $bin 'PromptTree.exe')
+```
+
+第一条程序命令可独立查询，无需启动桌面；第二条用于打开桌面窗口。两者默认共用本机 PromptTree 存储设置。独立包不包含个人数据。若原程序使用便携模式，独立副本不会自动沿用原目录的 `data`，请先核对工作区。
+
+### 从桌面包或项目安装与同步 Skill
 
 在已解压的发布包根目录，或已构建的项目根目录运行：
 
@@ -120,7 +136,7 @@ Windows 还会从当前用户的 `%APPDATA%\genmate\skills` 和 `%APPDATA%\genma
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Skill.ps1
 ```
 
-这会把 `SKILL.md` 安装到 `%USERPROFILE%\.agents\skills\prompttree`，供扫描该目录的 Agent 跨项目使用。已打开的 Agent 可能需要重启或刷新技能。安装记录 `prompttree-install.json` 指向原目录下的 CLI，避免复制程序导致便携模式选错工作区。请保留该目录。
+这会把说明、内置桌面端和 CLI、许可安装到 `%USERPROFILE%\.agents\skills\prompttree`，供扫描该目录的 Agent 跨项目使用。已打开的 Agent 可能需要重启或刷新技能。受管安装优先使用 `prompttree-install.json` 指向的原程序，避免便携模式选错工作区。原程序移动后，可重新运行安装脚本更新定位。
 
 项目源文件为 `.agents/skills/prompttree/SKILL.md`。运行 `package.ps1` 会同步从本项目安装的用户副本，不会自动接管其他来源。手动同步可重新执行安装命令；若解压到新路径，请在新目录运行该命令来更新 CLI 路径。加 `-SyncOnly` 只更新同来源的已有安装。遇到未托管目录或手改过的副本，安装器会拒绝覆盖，请先备份并移走冲突目录。
 
@@ -157,7 +173,7 @@ Windows x64，安装 Go、Node.js、npm、Wails CLI v2.16.0 及 WebView2 后，�
 powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1
 ```
 
-产物位于 `build/bin`。发布包包含桌面程序、CLI、使用说明、Skill 及其安装脚本和 DawnUI 许可，不包含用户数据。开发时可用 `wails dev`。
+产物位于 `build/bin`，包含桌面包和独立 Skill 包。打包时同步仓库 Skill 的内置程序与许可，两种 ZIP 均不包含用户数据。开发时可用 `wails dev`。
 
 ## 设计授权
 
