@@ -599,7 +599,19 @@ strong { flex: 1; font-size: 12px; letter-spacing: .6px; }
 .row input { width: 15px; height: 15px; margin: 0 8px 0 0; accent-color: var(--accent); color-scheme: dark; cursor: pointer; }
 .add, .confirm { color: white; background: var(--accent); }
 .add:enabled:hover, .confirm:enabled:hover { background: #406bef; }
-nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; scrollbar-width: thin; }
+nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; }
+@media (forced-colors: none) {
+  nav { --scroll-thumb: #9db4d466; --scroll-hover: #b4cae6b3; }
+  nav::-webkit-scrollbar { width: 10px; background: transparent; }
+  nav::-webkit-scrollbar-track { background: transparent; }
+  nav::-webkit-scrollbar-button { display: none; height: 0; }
+  nav::-webkit-scrollbar-thumb { border-width: 3px; }
+  nav::-webkit-scrollbar-thumb:hover,
+  nav::-webkit-scrollbar-thumb:active { border-width: 2px; background-color: var(--scroll-hover); }
+  @supports not selector(::-webkit-scrollbar) {
+    nav { scrollbar-color: var(--scroll-thumb) transparent; }
+  }
+}
 .row { position: relative; isolation: isolate; height: 26px; border-radius: 6px; margin: 1px 0; padding: 0 3px 0 calc(3px + var(--indent)); }
 .row::before {
   content: ''; position: absolute; left: 11px; top: -1px; bottom: -1px; width: var(--indent);
