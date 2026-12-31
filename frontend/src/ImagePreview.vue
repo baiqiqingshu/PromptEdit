@@ -1,7 +1,7 @@
 <script setup>
 import { computed, defineAsyncComponent, onErrorCaptured, onMounted, onUnmounted, ref } from 'vue'
-import { FileText, Image as ImageIcon, ImageOff, Loader2, X } from 'lucide-vue-next'
-import { previewPath, previewType } from './imagePaths.js'
+import { FileText, Folder, Globe, Image as ImageIcon, ImageOff, Loader2, X } from 'lucide-vue-next'
+import { isDirectoryPath, isWebLink, previewPath, previewType } from './imagePaths.js'
 
 const TextPreview = defineAsyncComponent(() => import('./TextPreview.vue'))
 const dialog = ref(null)
@@ -36,15 +36,97 @@ onErrorCaptured(() => {
   return false
 })
 
-async function preview(event) {
-  const target = event.target.closest?.('[data-preview-path]')
-  if (!target || dialog.value.open || event.defaultPrevented) return
+const actions = ref(null)
+const destination = ref('')
+const web = computed(() => isWebLink(destination.value))
+const busy = ref(false)
+const actionError = ref('')
+
+async function act(copy) {
+  if (busy.value || !actions.value.open) return
+  const raw = destination.value
+  const id = request
+  busy.value = true
+  actionError.value = ''
+  try {
+    if (copy) {
+      if (window.runtime?.ClipboardSetText) {
+        if (!await window.runtime.ClipboardSetText(raw)) throw new Error()
+      } else await navigator.clipboard.writeText(raw)
+    } else if (isWebLink(raw)) {
+      await window.go.main.App.OpenWebLink(raw)
+    } else if (isDirectoryPath(raw)) {
+      await window.go.main.App.OpenDirectory(raw)
+    } else return
+    if (request === id) actions.value?.close()
+  } catch (reason) {
+    if (request === id) actionError.value = copy ? '复制失败，请手动复制。' :
+      reason?.message || String(reason || '打开失败，请检查目标。')
+  } finally {
+    if (request === id) busy.value = false
+  }
+}
+
+function clickTarget(event) {
+  const el = event.target
+  if (el.closest?.('.rich-body .tiptap')) {
+    return el.closest('a[href]') || el.closest('[data-preview-path], [data-link-target]')
+  }
+  return el.closest?.('.image-links button')
+}
+
+function selected(target) {
   const selection = window.getSelection()
-  if (selection && !selection.isCollapsed && selection.containsNode(target, true)) return
+  return selection && !selection.isCollapsed && selection.containsNode(target, true)
+}
+
+// Observe only: ProseMirror still handles selection and drag/drop normally.
+let press
+function pointerDown(event) {
+  const target = clickTarget(event)
+  press = target && { x: event.clientX, y: event.clientY, skip: selected(target) }
+}
+function moved(event) {
+  return Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5
+}
+function pointerMove(event) {
+  if (press && event.buttons && moved(event)) press.skip = true
+}
+function cancelPress() {
+  if (press) press.skip = true
+}
+
+function click(event) {
+  const target = clickTarget(event)
+  const skip = press && event.detail !== 0 && (press.skip || moved(event))
+  press = null
+  if (!target) return
+  const anchor = target.matches('a[href]')
+  const prevented = event.defaultPrevented
+  // Block WebView navigation even for invalid schemes, modified and middle clicks.
+  if (anchor) event.preventDefault()
+  if (prevented || event.type !== 'click' || event.button !== 0 || skip || selected(target) ||
+      event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
+      dialog.value.open || actions.value.open) return
+
+  const raw = anchor ? target.getAttribute('href') : target.dataset.linkTarget
+  if (raw != null) {
+    if (!isWebLink(raw) && (anchor || !isDirectoryPath(raw))) return
+    event.preventDefault()
+    request++
+    destination.value = raw
+    busy.value = false
+    actionError.value = ''
+    actions.value.showModal()
+    return
+  }
   const file = previewPath(target.dataset.previewPath)
   if (!file) return
-
   event.preventDefault()
+  preview(file)
+}
+
+async function preview(file) {
   clear()
   const id = request
   path.value = file
@@ -62,14 +144,33 @@ async function preview(event) {
   }
 }
 
-onMounted(() => document.addEventListener('click', preview))
+const listeners = { pointerdown: pointerDown, pointermove: pointerMove, pointercancel: cancelPress,
+  dragstart: cancelPress, click, auxclick: click }
+onMounted(() => {
+  for (const [name, fn] of Object.entries(listeners)) document.addEventListener(name, fn, true)
+})
 onUnmounted(() => {
-  document.removeEventListener('click', preview)
+  for (const [name, fn] of Object.entries(listeners)) document.removeEventListener(name, fn, true)
   clear()
 })
 </script>
 
 <template>
+  <dialog ref="actions" class="actions" aria-labelledby="target-heading" @keydown.stop>
+    <header>
+      <component :is="web ? Globe : Folder" :size="18" />
+      <strong id="target-heading">{{ web ? '网页链接' : '本地目录' }}</strong>
+    </header>
+    <div class="destination" dir="ltr">{{ destination }}</div>
+    <div v-if="actionError" role="alert">{{ actionError }}</div>
+    <footer>
+      <button autofocus @click="actions.close()">取消</button>
+      <button :disabled="busy" @click="act(true)">复制</button>
+      <button class="open" :disabled="busy" @click="act(false)">
+        {{ web ? '在浏览器打开' : '在资源管理器打开' }}
+      </button>
+    </footer>
+  </dialog>
   <dialog ref="dialog" :aria-label="title" @close="!dialog.open && clear()">
     <header>
       <component :is="isImage ? ImageIcon : FileText" :size="18" />
@@ -146,4 +247,15 @@ img { width: 100%; height: 100%; object-fit: contain; }
 footer, [role="alert"] { overflow-wrap: anywhere; overflow: auto; max-height: 100%; }
 footer { padding: 12px 18px; max-height: 18vh; color: #bac9e4; font-size: 13px; white-space: pre-wrap; user-select: text; }
 footer b { display: block; color: var(--warm); }
+.actions { width: min(460px, 92vw); height: auto; }
+.actions[open] { display: block; }
+.destination {
+  padding: 14px 18px; background: #0b162d; white-space: pre-wrap; user-select: text;
+  overflow-wrap: anywhere; max-height: 40vh; overflow: auto;
+}
+.actions [role="alert"] { color: var(--warm); padding: 12px 18px 0; }
+.actions footer { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; color: inherit; }
+.actions .open { background: #385b99; }
+.actions .open:hover { background: #456eb8; }
+.actions button:disabled { opacity: .6; }
 </style>

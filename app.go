@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"prompttree/internal/store"
@@ -164,6 +167,10 @@ func (a *App) OpenStorage() error {
 	if !info.IsDir() {
 		return errors.New("存储路径不是目录")
 	}
+	return openExplorer(dir)
+}
+
+func openExplorer(dir string) error {
 	root := os.Getenv("SystemRoot")
 	if !filepath.IsAbs(root) {
 		return errors.New("无法定位 Windows 资源管理器")
@@ -173,6 +180,18 @@ func (a *App) OpenStorage() error {
 		return err
 	}
 	go cmd.Wait()
+	return nil
+}
+
+func (a *App) OpenWebLink(raw string) error {
+	if strings.ContainsFunc(raw, unicode.IsControl) {
+		return errors.New("网址不能包含控制字符")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errors.New("请输入包含主机名的 HTTP 或 HTTPS 绝对网址")
+	}
+	runtime.BrowserOpenURL(a.ctx, raw)
 	return nil
 }
 

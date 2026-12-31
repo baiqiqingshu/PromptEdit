@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { previewPath, previewType } from './imagePaths.js'
+import { lineTargets, targetAttributes } from './imagePaths.js'
 
 function pathDecorations(doc) {
   const decorations = []
@@ -12,16 +12,17 @@ function pathDecorations(doc) {
     const text = node.textBetween(0, node.content.size, '', leaf =>
       leaf.type.name === 'hardBreak' ? '\n' : '\uFFFC'
     )
-    let start = pos + 1
+    const link = node.type.schema.marks.link
+    let start = 0
     for (const line of text.split('\n')) {
-      const path = line.includes('\uFFFC') ? '' : previewPath(line)
-      if (path) {
-        const from = start + line.length - line.trimStart().length
-        const to = start + line.trimEnd().length
-        decorations.push(Decoration.inline(from, to, {
-          'data-preview-path': path,
+      for (const item of lineTargets(line)) {
+        const from = start + item.from
+        const to = start + item.to
+        // A rendered Markdown link owns its label, even when the label looks like another URL.
+        if (link && node.rangeHasMark(from, to, link)) continue
+        decorations.push(Decoration.inline(pos + 1 + from, pos + 1 + to, {
           class: 'image-path',
-          title: previewType(path) === 'image' ? '点击预览图片' : '点击预览文本'
+          ...targetAttributes(item)
         }))
       }
       start += line.length + 1

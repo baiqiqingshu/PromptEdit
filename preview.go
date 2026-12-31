@@ -31,6 +31,30 @@ func init() {
 	}
 }
 
+func (a *App) OpenDirectory(dir string) error {
+	dir = filepath.FromSlash(dir)
+	if len(dir) > 3 {
+		dir = dir[:3] + strings.TrimRight(dir[3:], `\`)
+	}
+	if !localDrivePath(dir) {
+		return errors.New("请选择本地盘符下的绝对目录")
+	}
+	// As with previews, prevent links from escaping the validated drive.
+	root, err := os.OpenRoot(dir[:3])
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Stat(filepath.Clean(dir[3:]))
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("指定路径不是目录")
+	}
+	return openExplorer(dir)
+}
+
 func (a *App) PreviewImage(path string) (string, error) {
 	path = filepath.FromSlash(path)
 	if !previewLocalPath(path) {
@@ -152,14 +176,24 @@ func decodePreviewText(data []byte) (string, error) {
 }
 
 func previewLocalPath(path string) bool {
-	if len(path) < 4 || path[1:3] != `:\` {
+	return len(path) >= 4 && localDrivePath(path)
+}
+
+func localDrivePath(path string) bool {
+	if len(path) < 3 || path[1:3] != `:\` {
 		return false
 	}
 	letter := path[0] | 0x20
 	if letter < 'a' || letter > 'z' {
 		return false
 	}
-	rel := path[3:]
+	if len(path) > 3 && !validDriveRelativePath(path[3:]) {
+		return false
+	}
+	return localDriveRoot(path[:3])
+}
+
+func validDriveRelativePath(rel string) bool {
 	if strings.ContainsAny(rel, ":\x00") || !filepath.IsLocal(rel) {
 		return false
 	}
@@ -178,7 +212,11 @@ func previewLocalPath(path string) bool {
 			return false
 		}
 	}
-	// Reject redirectors and SUBST aliases before accessing the drive root.
+	return true
+}
+
+// Reject redirectors and SUBST aliases before accessing the drive root.
+func localDriveRoot(path string) bool {
 	drive, _ := windows.UTF16PtrFromString(path[:2])
 	var target [1024]uint16
 	n, err := windows.QueryDosDevice(drive, &target[0], uint32(len(target)))

@@ -24,19 +24,25 @@ export function normalizePrompt(text) {
 }
 
 export function parseOrderedPrompt(markdown, text, force = false) {
-  if (!force && !/^ {0,3}(?:(?:\d+[.)]|[-+*])[ \t]+|`{3,}|~{3,})/m.test(text)) return null
+  if (!force && !/^ {0,3}(?:\d+[.)][ \t]+|[-+*](?:[ \t]|$)|`{3,}|~{3,})/m.test(text)) return null
   const content = []
   const source = []
   const lines = text.split(/\r\n?|\n/)
   let br = '\uE000'
   while (text.includes(br)) br += '\uE001'
+  let emptyItem = '\uE002'
+  while (text.includes(emptyItem)) emptyItem += '\uE003'
   let folded = false
 
-  function restoreBreaks(node) {
+  function restoreInline(node) {
     if (!node.content) return
     node.content = node.content.flatMap(child => {
+      if (child.text?.includes(emptyItem)) {
+        child.text = child.text.replaceAll(emptyItem, '')
+        if (!child.text) return []
+      }
       if (!child.text?.includes(br)) {
-        restoreBreaks(child)
+        restoreInline(child)
         return [child]
       }
       const parts = []
@@ -75,6 +81,14 @@ export function parseOrderedPrompt(markdown, text, force = false) {
     }
     fence = line.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? ''
     if (fence) hasFence = true
+    // A bare dash (including a trimmed "- ") becomes a Setext underline
+    // under prose or a parent item. Give it a temporary label so Marked
+    // keeps the list structure, including any following children/siblings.
+    const empty = line.match(/^([ \t]*[-+*])[ \t]*(?:&nbsp;|\u00a0)?[ \t]*$/)
+    if (empty && (listKind || /^ {0,3}\S/.test(line))) {
+      line = `${empty[1]} ${emptyItem}`
+      folded = true
+    }
     // Clipboard trimming can remove the space required by TaskList's tokenizer.
     if (/^ *[-+*][ \t]+\[[ xX]\]$/.test(line)) line += ' '
     // Tiptap strips one space too few from numbered continuations. Fold
@@ -89,7 +103,7 @@ export function parseOrderedPrompt(markdown, text, force = false) {
           next++
           continue
         }
-        if (!row.startsWith(indent) || /^\s*(?:(?:\d+[.)]|[-+*])\s|`{3,}|~{3,}|> |#{1,6} )/.test(row)) break
+        if (!row.startsWith(indent) || /^\s*(?:\d+[.)]\s|[-+*](?:\s|$)|`{3,}|~{3,}|> |#{1,6} )/.test(row)) break
         line += br.repeat(next - i) + row.slice(indent.length)
         folded = true
         i = next++
@@ -115,6 +129,6 @@ export function parseOrderedPrompt(markdown, text, force = false) {
 
   flush()
   const doc = { type: 'doc', content }
-  if (folded) restoreBreaks(doc)
+  if (folded) restoreInline(doc)
   return force || hasFence || hasList(doc) ? doc : null
 }

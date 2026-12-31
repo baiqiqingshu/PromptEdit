@@ -1,26 +1,29 @@
 <script setup>
 import { computed } from 'vue'
-import { FileText, Image as ImageIcon } from 'lucide-vue-next'
-import { previewPaths, previewType } from './imagePaths.js'
+import { FileText, Folder, Globe, Image as ImageIcon } from 'lucide-vue-next'
+import { linkTargets, previewType, targetAttributes } from './imagePaths.js'
 
 const props = defineProps({ text: { type: String, default: '' } })
-const paths = computed(() => previewPaths(props.text).map(path => ({
-  path,
-  isImage: previewType(path) === 'image'
-})))
+const paths = computed(() => linkTargets(props.text).map(item => {
+  const { kind, path, name } = item
+  const attrs = targetAttributes(item)
+  const icon = kind === 'web' ? Globe : kind === 'directory' ? Folder :
+    previewType(path) === 'image' ? ImageIcon : FileText
+  const label = kind === 'web' ? name || path : path.replace(/[\\/]+$/, '').split(/[\\/]/).pop()
+  return { path, icon, label, attrs: { ...attrs, title: `${attrs.title}：${path}` } }
+}))
 </script>
 
 <template>
   <div v-if="paths.length" class="image-links">
     <button
-      v-for="{ path, isImage } in paths"
+      v-for="{ path, icon, label, attrs } in paths"
       :key="path"
       type="button"
-      :title="`${isImage ? '点击预览图片' : '点击预览文本'}：${path}`"
-      :data-preview-path="path"
+      v-bind="attrs"
     >
-      <component :is="isImage ? ImageIcon : FileText" :size="14" aria-hidden="true" />
-      <span>{{ path.split(/[\\/]/).pop() }}</span>
+      <component :is="icon" :size="14" aria-hidden="true" />
+      <span>{{ label }}</span>
     </button>
   </div>
 </template>

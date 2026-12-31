@@ -1,12 +1,13 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
-import { Mark } from '@tiptap/core'
+import { InputRule, Mark } from '@tiptap/core'
 import HardBreak from '@tiptap/extension-hard-break'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Markdown } from '@tiptap/markdown'
 import { closeHistory } from '@tiptap/pm/history'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { AllSelection, Selection, TextSelection } from '@tiptap/pm/state'
+import { findWrapping } from '@tiptap/pm/transform'
 import StarterKit from '@tiptap/starter-kit'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import { Marked, Tokenizer } from 'marked'
@@ -15,6 +16,7 @@ import {
   Quote, SquareCode, Strikethrough
 } from 'lucide-vue-next'
 import { ImagePathDecoration } from './imagePathDecoration.js'
+import { lineTargets } from './imagePaths.js'
 import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
 import { isDateShortcut, localDate } from './dateShortcut.js'
 import { normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
@@ -78,6 +80,33 @@ const LiteralPath = Mark.create({
   renderMarkdown: (node, helpers) => helpers.renderChildren(node.content)
 })
 
+function literalText(text) {
+  return { type: 'text', text, marks: [{ type: 'literalPath' }] }
+}
+
+function serializePlainText(child) {
+  const { text } = child
+  if (!text.includes(':\\') && !/https?:\/\//i.test(text)) return child
+
+  const parts = []
+  function appendPlain(value) {
+    value.split(inlinePath).forEach((part, index) => {
+      if (part) parts.push(index % 2 ? literalText(part) : { type: 'text', text: part })
+    })
+  }
+
+  // Keep query separators literal without disabling escaping around the URL.
+  let start = 0
+  for (const { kind, name, from, to } of lineTargets(text)) {
+    if (kind !== 'web' || name !== undefined) continue
+    appendPlain(text.slice(start, from))
+    parts.push(literalText(text.slice(from, to)))
+    start = to
+  }
+  appendPlain(text.slice(start))
+  return parts
+}
+
 function serialize(instance) {
   const doc = instance.getJSON()
   function prepareMarkdown(node) {
@@ -101,15 +130,9 @@ function serialize(instance) {
       if (pathLine(child.text) &&
           (!i || siblings[i - 1].type === 'hardBreak') &&
           (i === siblings.length - 1 || siblings[i + 1].type === 'hardBreak')) {
-        child.marks = [{ type: 'literalPath' }]
-        return child
+        return literalText(child.text)
       }
-      if (!child.text.includes(':\\')) return child
-      return child.text.split(inlinePath).flatMap((text, index) => {
-        if (!text) return []
-        return index % 2 ? { type: 'text', text, marks: [{ type: 'literalPath' }] }
-          : { type: 'text', text }
-      })
+      return serializePlainText(child)
     })
   }
   prepareMarkdown(doc)
@@ -217,13 +240,20 @@ function pasteText(view, text, template = false, pos) {
   const { $from, $to } = selection
   const inCode = $from.parent.type.spec.code && $from.sameParent($to)
   if (!inCode) text = normalizePrompt(text)
-  const parsed = !inCode && parseOrderedPrompt(editor.value.markdown, text, template)
   const wholeBody = !inCode && selectsBody(tr)
+  const inlineMarker = !wholeBody && /^[ \t]*[-+*][ \t]*$/.test(text) &&
+    $from.nodeBefore && $from.nodeBefore.type !== schema.nodes.hardBreak
+  const parsed = !inCode && !inlineMarker && parseOrderedPrompt(editor.value.markdown, text, template)
   const blank = doc.childCount === 1 && doc.firstChild.type === schema.nodes.paragraph &&
     !doc.firstChild.content.size && (!!parsed || !storedMarks?.length)
 
   // Replace block wrappers too when the entire body was selected.
   if (wholeBody || (parsed && blank)) tr.setSelection(new AllSelection(doc))
+  else if (parsed?.content[0]?.type === 'bulletList' &&
+      $from.nodeBefore?.type === schema.nodes.hardBreak) {
+    // The list's block boundary replaces the line break before the pasted marker.
+    tr.setSelection(TextSelection.create(doc, selection.from - 1, selection.to))
+  }
   let content
   if (parsed) {
     // A closed slice keeps the list wrapper even when splitting a paragraph.
@@ -253,7 +283,9 @@ function pasteText(view, text, template = false, pos) {
   // Splitting a paragraph can leave the caret at the start of the original suffix.
   const { $cursor } = tr.selection
   const last = content.lastChild
-  if (last?.type.isInGroup('list') &&
+  if (last?.type.isInGroup('list') && (blank || wholeBody)) {
+    tr.setSelection(Selection.atEnd(tr.doc))
+  } else if (last?.type.isInGroup('list') &&
       $cursor?.parent.type === schema.nodes.paragraph &&
       !$cursor.parentOffset) {
     const end = tr.doc.resolve($cursor.before())
@@ -280,7 +312,28 @@ const editor = useEditor({
       hardBreak: false, trailingNode: false, underline: false,
       link: { openOnClick: false, autolink: false, linkOnPaste: false }
     }),
-    HardBreak.extend({ renderMarkdown: node => '\n' + (node.attrs?.indent ?? '') }),
+    HardBreak.extend({
+      renderMarkdown: node => '\n' + (node.attrs?.indent ?? ''),
+      addInputRules() {
+        // StarterKit only wraps at the start of a paragraph. Shift+Enter
+        // and plain-text paste also create visual lines within a paragraph.
+        return [new InputRule({
+          find: /(?<=\n)[ \t]{0,3}[-+*][ \u00a0]$/,
+          handler({ state, range }) {
+            const { tr, schema } = state
+            const start = tr.doc.resolve(range.from)
+            if (start.parent.type !== schema.nodes.paragraph ||
+                start.nodeBefore?.type !== schema.nodes.hardBreak) return null
+            const split = range.from - 1
+            tr.delete(split, range.to).split(split)
+            const line = tr.doc.resolve(split + 2).blockRange()
+            const wrapping = line && findWrapping(line, schema.nodes.bulletList)
+            if (!wrapping) return null
+            tr.wrap(line, wrapping)
+          }
+        })]
+      }
+    }),
     TaskList,
     TaskItem.configure({
       nested: true,
@@ -590,6 +643,9 @@ const tools = [
 .scroll :deep(h2) { font-size: 1.32em; }
 .scroll :deep(h3) { font-size: 1.15em; }
 .scroll :deep(:is(ul,ol)) { padding-left: 1.65em; margin: .25em 0; }
+.scroll :deep(ul:not([data-type="taskList"])) { list-style: disc outside; }
+.scroll :deep(li ul:not([data-type="taskList"])) { list-style-type: circle; }
+.scroll :deep(li li ul:not([data-type="taskList"])) { list-style-type: square; }
 .scroll :deep(ol) { list-style: decimal outside; padding-left: 2.25em; }
 .scroll :deep(ul[data-type="taskList"]) { list-style: none; padding-left: 0; }
 .scroll :deep(ul[data-type="taskList"] > li) { display: flex; gap: .5em; }
@@ -603,4 +659,7 @@ const tools = [
 .scroll :deep(pre) { padding: 12px; white-space: pre-wrap; margin: .5em 0; }
 .scroll :deep(pre code) { font: inherit; padding: 0; }
 .scroll :deep(a) { color: var(--accent); cursor: text; pointer-events: none; }
+.scroll :deep(a[href^="http://" i]), .scroll :deep(a[href^="https://" i]) {
+  cursor: pointer; pointer-events: auto;
+}
 </style>

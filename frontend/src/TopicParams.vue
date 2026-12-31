@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Braces, FolderOpen, Plus, Trash2 } from 'lucide-vue-next'
+import { Braces, ExternalLink, FolderOpen, Plus, Trash2 } from 'lucide-vue-next'
 import { inheritedParams } from './topicTemplates.js'
 
 const { state, selected, patch } = inject('workspace')
@@ -9,6 +9,10 @@ const label = computed(() => isTask.value ? '属性' : '参数')
 const inherited = computed(() => inheritedParams(state.value.nodes, selected.value))
 const localRows = computed(() => Object.entries(selected.value.params ?? {}).filter(([key]) => key !== 'path'))
 const hasPath = computed(() => Object.hasOwn(selected.value.params ?? {}, 'path'))
+const effectivePath = computed(() => {
+  const path = hasPath.value ? selected.value.params.path : inherited.value.get('path')
+  return (path ?? '').trim()
+})
 const pathHint = computed(() => {
   if (hasPath.value) return '本级空值'
   if (inherited.value.has('path')) return `继承：${inherited.value.get('path') || '空值'}`
@@ -43,6 +47,18 @@ async function pickPath() {
     if (version === pickerVersion) error.value = `选择项目目录失败：${err}`
   } finally {
     if (version === pickerVersion) picking.value = false
+  }
+}
+
+async function openPath() {
+  const dir = effectivePath.value
+  if (!dir || picking.value) return
+  const version = pickerVersion
+  error.value = ''
+  try {
+    await window.go.main.App.OpenDirectory(dir)
+  } catch (err) {
+    if (version === pickerVersion && dir === effectivePath.value) error.value = `打开项目目录失败：${err}`
   }
 }
 
@@ -103,6 +119,10 @@ function setName(raw, previous) {
           :placeholder="pathHint" :title="selected.params?.path || pathHint" @input="save('path', $event.target.value)" />
         <button type="button" aria-label="选择项目目录" title="选择项目目录" :disabled="picking" @click="pickPath">
           <FolderOpen :size="16" />
+        </button>
+        <button type="button" aria-label="打开项目目录" :title="effectivePath ? `打开项目目录：${effectivePath}` : '未设置项目路径'"
+          :disabled="!effectivePath || picking" @click="openPath">
+          <ExternalLink :size="16" />
         </button>
       </div>
     </div>
