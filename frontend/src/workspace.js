@@ -197,14 +197,26 @@ export function useWorkspace(confirmClose) {
     })
   }
 
-  function closeTab(id) {
+  function closeTab(id, scope = 'single') {
     return enqueue(async () => {
       while (draft) await drain()
-      const index = tabIds.value.indexOf(id)
+      const ids = tabIds.value
+      const index = ids.indexOf(id)
       if (index < 0) return
-      const ids = tabIds.value.filter(item => item !== id)
-      tabIds.value = ids
-      if (current.value === id) activate(ids[index] ?? ids[index - 1] ?? '')
+      let remaining
+      switch (scope) {
+        case 'single': remaining = ids.filter(item => item !== id); break
+        case 'others': remaining = [id]; break
+        case 'left': remaining = ids.slice(index); break
+        case 'right': remaining = ids.slice(0, index + 1); break
+        case 'all': remaining = []; break
+        default: return
+      }
+      if (remaining.length === ids.length) return
+      tabIds.value = remaining
+      if (!remaining.includes(current.value)) {
+        activate(remaining.includes(id) ? id : remaining[index] ?? remaining.at(-1) ?? '')
+      }
     })
   }
 

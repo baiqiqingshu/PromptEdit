@@ -611,7 +611,9 @@ nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; scrollbar-width:
   content: ''; position: absolute; inset: 0 0 0 calc(var(--indent) + min(4px, var(--indent))); z-index: -1;
   border-radius: inherit; pointer-events: none;
 }
-.row.current::after { background: var(--accent); }
+.row.current::after {
+  background: linear-gradient(#75a5ff, #75a5ff) left center / 3px 16px no-repeat #5084ff38;
+}
 .row.dragging { opacity: .45; }
 .row.before { box-shadow: 0 -2px var(--warm); }
 .row.after { box-shadow: 0 2px var(--warm); }
@@ -623,15 +625,15 @@ nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; scrollbar-width:
 .node svg { width: 14px; height: 14px; flex: none; }
 .node:not(:disabled):hover { background: transparent; }
 .node svg, footer svg { color: var(--subtle); }
-.current svg { color: white; }
+.current .node svg, .current .arrow { color: #a5c6ff; }
 .truncate { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.actions { flex: none; }
+.actions { flex: none; color: var(--subtle); }
+.row:not(:hover):not(:focus-within) .actions { opacity: .62; }
+.row:hover .actions, .row:focus-within .actions { color: #e2eafb; }
 .actions button { width: 24px; height: 24px; }
-.actions button:first-child { color: var(--warm); background: #ffab7014; }
-.current .actions button:first-child { background: #ffffff25; }
-.actions button:first-child:hover { background: var(--warm); color: var(--nav); }
-.actions button:first-child:hover svg { color: inherit; }
-.row:not(:hover):not(:focus-within):not(.current) .actions button:last-child { opacity: .65; }
+.actions button:is(:hover, :focus-visible) { color: white; background: #ffffff20; }
+.actions button:first-child:is(:hover, :focus-visible) { color: var(--warm); background: #ffab701a; }
+.actions button:focus-visible { outline: 2px solid #a5c6ff; outline-offset: -2px; }
 .empty { text-align: center; color: var(--subtle); margin: 38px auto; }
 .empty button { margin: 8px auto; padding: 6px; color: var(--warm); }
 footer { border-top: 1px solid #ffffff1c; padding: 6px 14px; }

@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { InputRule, Mark } from '@tiptap/core'
 import HardBreak from '@tiptap/extension-hard-break'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
@@ -21,7 +21,8 @@ import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
 import { isDateShortcut, localDate } from './dateShortcut.js'
 import { normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 import { selectionDrag } from './selectionDrag.js'
-import { boundaryCoords, lineAt, mapBoundary, selectRegion } from './richLines.js'
+import KeepHandle from './KeepHandle.vue'
+import { boundaryCoords, mapBoundary, maxKeepLines, nearestBoundary, selectRegion } from './richLines.js'
 
 const props = defineProps({
   modelValue: { type: String, required: true },
@@ -408,22 +409,34 @@ function load(value) {
     .setContent(doc, { emitUpdate: false }).run()
 }
 
-function currentLine() {
-  const state = editor.value?.state
-  return state ? lineAt(state.doc, state.selection.head) : 0
-}
-
 let kept = props.keepLines
 let frame, observer
+const handle = reactive({ top: 18, right: 0, max: 0 })
+let contentTop = 18
+
+function scroller() {
+  return editor.value?.view.dom.parentElement
+}
+
+function lineAtY(clientY) {
+  return nearestBoundary(editor.value.view, clientY)
+}
+
+function syncHandle() {
+  if (props.task) handle.top = contentTop - scroller().scrollTop
+}
+
 function drawBoundary() {
   if (!props.task || frame != null) return
   frame = requestAnimationFrame(() => {
     frame = null
     const view = editor.value?.view
     if (!view?.dom.isConnected || !view.dom.getClientRects().length) return
-    const scroll = view.dom.parentElement
-    const top = boundaryCoords(view, kept) - scroll.getBoundingClientRect().top + scroll.scrollTop
-    scroll.style.setProperty('--keep-top', `${top}px`)
+    const scroll = scroller()
+    handle.max = maxKeepLines(view.state.doc)
+    handle.right = scroll.offsetWidth - scroll.clientWidth
+    contentTop = boundaryCoords(view, kept) - scroll.getBoundingClientRect().top + scroll.scrollTop
+    syncHandle()
   })
 }
 
@@ -549,7 +562,7 @@ function skillCursor() {
   }
 }
 
-defineExpose({ focus, focusEnd, insertPaths, insertText, skillCursor, dropPoint, currentLine })
+defineExpose({ focus, focusEnd, insertPaths, insertText, skillCursor, dropPoint })
 
 const tools = [
   ['一级标题', Heading1, 'heading', 'toggleHeading', { level: 1 }],
@@ -579,8 +592,12 @@ const tools = [
         aria-label="多行代码块" :aria-pressed="editor.isActive('codeBlock')"
         @mousedown.prevent @click="insertCodeBlock"><SquareCode :size="16" /></button>
     </div>
-    <EditorContent class="scroll" :class="{ empty: task && !modelValue }" :editor="editor"
-      @copy.capture="copyOrCut" @cut.capture="copyOrCut" />
+    <div class="viewport">
+      <EditorContent class="scroll" :class="{ empty: task && !modelValue }" :editor="editor"
+        @scroll.passive="syncHandle" @copy.capture="copyOrCut" @cut.capture="copyOrCut" />
+      <KeepHandle v-if="task && editor" v-bind="handle" :model-value="props.keepLines"
+        :line-at-y="lineAtY" :scroller="scroller" @update:model-value="emit('update:keepLines', $event)" />
+    </div>
   </div>
 </template>
 
@@ -615,12 +632,9 @@ const tools = [
   .task .format button { flex-shrink: 0; }
   .task .format button:focus-visible { outline-offset: -2px; }
 }
+.viewport { display: contents; }
+.task .viewport { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; overflow: clip; }
 .scroll { flex: 1; min-height: 0; overflow: auto; }
-.task .scroll { position: relative; }
-.task .scroll::after {
-  content: ""; position: absolute; inset-inline: 0; top: var(--keep-top, 18px);
-  border-top: 1px dashed var(--accent); opacity: .65; pointer-events: none;
-}
 .scroll :deep(.tiptap) {
   --wails-drop-target: drop;
   min-height: 100%; padding: 12px 6px 24px 0; outline: none; user-select: text;

@@ -10,6 +10,7 @@ import { sourceDropPoint, templateType } from './templateInsertion.js'
 import { insertSourcePaths } from './sourcePathDrop.js'
 import HistoryDialog from './HistoryDialog.vue'
 import RichBody from './RichBody.vue'
+import KeepHandle from './KeepHandle.vue'
 import { codeBlockKey, codeBlockTitle, wrapSourceCode } from './codeBlock.js'
 import SkillMenu from './SkillMenu.vue'
 import { sourceSkillCursor } from './skillCursor.js'
@@ -19,6 +20,7 @@ import { cleanClipboard as clean } from './orderedPrompt.js'
 import { effectiveIds } from './topicTemplates.js'
 import { matchTaskShortcut, shortcutTitle } from './taskShortcuts.js'
 import { isDateShortcut } from './dateShortcut.js'
+import { readSession, writeSession } from './session.js'
 
 defineEmits(['templates'])
 const { state, selected, select, patch, run, flush, notify } = inject('workspace')
@@ -29,7 +31,9 @@ const rich = ref(null)
 const skillMenu = ref(null)
 const modeKey = 'prompttree.bodyMode'
 const source = ref(false)
-const keepLines = ref(0)
+const keepKey = `keepLines:${id}`
+let savedKeepLines = readSession(keepKey, 0)
+const keepLines = ref(savedKeepLines)
 try {
   source.value = localStorage.getItem(modeKey) === 'source'
 } catch {
@@ -150,17 +154,56 @@ const keptSource = computed(() => {
   return text.slice(0, end)
 })
 
-// Mirror only complete retained lines so its bottom border follows soft wraps.
+// One block per logical line: its height includes all soft wraps. Empty
+// blocks get a zero-width character so even a trailing newline has a row.
+const sourceLines = computed(() => bodyModel.value.split(/\r\n?|\n/))
+// The old keyed editor can still be alive when selection has already changed.
+const keepLimit = computed(() => selected.value?.id === id && keepLines.value
+  ? sourceLines.value.length - 1 : 0)
+watch([keepLines, keepLimit], ([value, limit]) => {
+  if (selected.value?.id !== id) return
+  const lines = Number.isInteger(value) && value >= 0 ? Math.min(value, limit) : 0
+  keepLines.value = lines
+  if (lines !== savedKeepLines) {
+    writeSession(keepKey, lines)
+    savedKeepLines = lines
+  }
+}, { immediate: true })
 const sourceMirror = ref(null)
+const sourceTop = ref(0)
+const sourceRight = ref(0)
+const sourceScroller = () => body.value
+
 function scrollSource() {
-  sourceMirror.value.style.transform = `translateY(${-body.value.scrollTop}px)`
+  const field = body.value
+  const row = sourceMirror.value?.children[keepLines.value]
+  if (!field || !row) return
+  sourceTop.value = row.getBoundingClientRect().top - field.getBoundingClientRect().top - field.scrollTop
 }
 
+function sourceLineAtY(clientY) {
+  const rows = sourceMirror.value.children
+  const y = clientY + body.value.scrollTop
+  let low = 0
+  let high = rows.length - 1
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    const rect = rows[mid].getBoundingClientRect()
+    if (y < rect.top + rect.height / 2) high = mid
+    else low = mid + 1
+  }
+  return low
+}
+
+watch([() => source.value && sourceLines.value, keepLines], scrollSource, { flush: 'post' })
 watch(body, (field, _, onCleanup) => {
   if (!field) return
-  const resize = new ResizeObserver(() => {
+  let frame
+  function syncMirror() {
+    frame = null
     if (field !== body.value) return
     const style = getComputedStyle(field)
+    sourceRight.value = field.offsetWidth - field.clientWidth
     Object.assign(sourceMirror.value.style, {
       width: `${field.clientWidth}px`,
       top: `${field.clientTop + parseFloat(style.paddingTop)}px`,
@@ -168,9 +211,20 @@ watch(body, (field, _, onCleanup) => {
       whiteSpace: style.whiteSpace, overflowWrap: style.overflowWrap, tabSize: style.tabSize
     })
     scrollSource()
+  }
+  // Change mirror dimensions outside resize delivery; its own observer only measures.
+  const resize = new ResizeObserver(() => {
+    if (frame == null) frame = requestAnimationFrame(syncMirror)
   })
+  const measure = new ResizeObserver(scrollSource)
   resize.observe(field)
-  onCleanup(() => resize.disconnect())
+  measure.observe(sourceMirror.value)
+  syncMirror()
+  onCleanup(() => {
+    resize.disconnect()
+    measure.disconnect()
+    cancelAnimationFrame(frame)
+  })
 }, { flush: 'post' })
 
 function trackSourceEdit(text) {
@@ -202,14 +256,6 @@ function sourceKey(event) {
   const split = keptSource.value.length
   if (sourceCaret(field) < split) field.setSelectionRange(0, split - 1)
   else field.setSelectionRange(split, field.value.length)
-}
-
-function moveKeepLine(reset) {
-  const field = body.value
-  keepLines.value = reset ? 0 : field
-    ? field.value.slice(0, sourceCaret(field)).split('\n').length - 1
-    : rich.value.currentLine()
-  focusBody()
 }
 
 function skillContext() {
@@ -556,15 +602,14 @@ async function action(type) {
             @keydown="sourceKey" @scroll="scrollSource"
             @paste.capture="pasteBody"
             placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
-          <div ref="sourceMirror" class="source-mirror" aria-hidden="true">{{ keptSource }}</div>
+          <div ref="sourceMirror" v-memo="[sourceLines]" class="source-mirror" aria-hidden="true">
+            <div v-for="(line, index) in sourceLines" :key="index">{{ line || '\u200b' }}</div>
+          </div>
+          <KeepHandle v-model="keepLines" :top="sourceTop" :right="sourceRight" :max="sourceLines.length - 1"
+            :line-at-y="sourceLineAtY" :scroller="sourceScroller" />
         </div>
         <ImageLinks v-if="source && !historyOpen" :text="bodyModel" />
         <footer>
-          <template v-if="!historyOpen">
-            <button type="button" title="将不清空线移至当前行上方" @mousedown.prevent @click="moveKeepLine(false)">设置不清空线</button>
-            <button v-if="keepLines" type="button" title="将不清空线移回顶部，保留 0 行" @mousedown.prevent @click="moveKeepLine(true)">重置</button>
-            <span>保留 {{ keepLines }} 行</span>
-          </template>
           <button v-if="source && !historyOpen" type="button" :title="codeBlockTitle()"
             @mousedown.prevent @click="insertSourceCode"><SquareCode />多行代码块</button>
           <span>{{ selected.body.length.toLocaleString() }} 字符</span>
@@ -686,8 +731,8 @@ input, textarea {
 .source-body { position: relative; display: flex; flex: 1; min-height: 150px; overflow: clip; }
 .source-mirror {
   position: absolute; left: 0; pointer-events: none; user-select: none;
+  visibility: hidden;
   font: var(--body-size)/var(--body-leading) var(--user-text-font, Consolas, monospace);
-  color: transparent; border-bottom: 1px dashed var(--accent); opacity: .65;
 }
 textarea {
   --wails-drop-target: drop; flex: 1; min-height: 150px; resize: none;

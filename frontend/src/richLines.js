@@ -56,6 +56,22 @@ export function lineAt(doc, pos) {
   return lo
 }
 
+export function maxKeepLines(doc) {
+  return Math.max(0, rows(doc).length - 1)
+}
+
+// Wrapped text and nested lists make the distance between logical rows variable.
+export function nearestBoundary(view, clientY) {
+  let lo = 0, hi = maxKeepLines(view.state.doc)
+  if (!hi) return 0
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1
+    if (boundaryCoords(view, mid) <= clientY) lo = mid
+    else hi = mid
+  }
+  return clientY - boundaryCoords(view, lo) <= boundaryCoords(view, hi) - clientY ? lo : hi
+}
+
 export function boundaryCoords(view, count) {
   if (!count) return view.dom.firstElementChild.getBoundingClientRect().top
   const row = rows(view.state.doc)[count]

@@ -146,11 +146,11 @@ async function openPage(name) {
   }
 }
 
-async function useTab(id, close = false) {
+async function useTab(id, scope) {
   if (opening.value || closing.value || switching.value || conflict.value) return
   document.activeElement?.blur?.()
   try {
-    if (close) await closeTab(id)
+    if (scope) await closeTab(id, scope)
     else await select(id)
   } catch { /* 保存失败时保留当前编辑器，错误由队列显示 */ }
 }
@@ -210,7 +210,8 @@ async function create(kind, options) {
     <StorageSettings v-else-if="page === 'storage'" v-model:font="font" v-model:font-size="fontSize"
       class="pane" @close="closePage" />
     <div v-else-if="selected" class="documents pane">
-      <NodeTabs :tabs="tabs" :active="selected.id" @select="useTab" @close="useTab($event, true)" />
+      <NodeTabs :tabs="tabs" :active="selected.id" @select="useTab"
+        @close="(id, scope = 'single') => useTab(id, scope)" />
       <Editor v-if="selected.kind === 'task'" ref="editorRef" :key="selected.id" class="pane" @templates="openPage('templates')" />
       <Topic v-else :key="selected.id" class="pane" />
     </div>
@@ -264,7 +265,7 @@ async function create(kind, options) {
 .sidebar-slot > :deep(*) { height: 100%; }
 .pane { flex: 1; min-width: 0; min-height: 0; }
 .documents { display: flex; flex-direction: column; }
-.workspace, .compact { --tabs-height: 36px; }
+.workspace, .compact { --tabs-height: 40px; }
 .window-controls.compact { height: var(--tabs-height); }
 .documents :deep(.editor > header .path) { overflow: hidden; }
 .documents :deep(.editor > header .tools) { flex: none; }
