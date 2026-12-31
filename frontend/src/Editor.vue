@@ -245,8 +245,19 @@ function trackSourceEdit(text) {
   }
 }
 
+function guardSourceBackspace(event) {
+  if (!keepLines.value || event.isComposing || event.currentTarget.composing) return
+  if (event.key !== 'Backspace' && !/^delete.*Backward$/.test(event.inputType)) return
+  const { selectionStart, selectionEnd } = event.currentTarget
+  if (selectionStart === selectionEnd && selectionStart === keptSource.value.length) {
+    event.preventDefault()
+    return true
+  }
+}
+
 function sourceKey(event) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  if (guardSourceBackspace(event)) return
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'a') {
     return codeBlockKey(event, insertSourceCode)
   }
@@ -599,7 +610,7 @@ async function action(type) {
         <RichBody v-if="!source" v-show="!historyOpen" task v-model="bodyModel" v-model:keep-lines="keepLines" ref="rich" @paste.capture="pasteBody" />
         <div v-else v-show="!historyOpen" class="source-body">
           <textarea ref="body" v-model="bodyModel" aria-label="任务正文" spellcheck="false"
-            @keydown="sourceKey" @scroll="scrollSource"
+            @keydown="sourceKey" @beforeinput="guardSourceBackspace" @scroll="scrollSource"
             @paste.capture="pasteBody"
             placeholder="在这里编写提示词…&#10;拖入文件可在光标处插入路径。" />
           <div ref="sourceMirror" v-memo="[sourceLines]" class="source-mirror" aria-hidden="true">

@@ -22,7 +22,7 @@ import { isDateShortcut, localDate } from './dateShortcut.js'
 import { normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 import { selectionDrag } from './selectionDrag.js'
 import KeepHandle from './KeepHandle.vue'
-import { boundaryCoords, mapBoundary, maxKeepLines, nearestBoundary, selectRegion } from './richLines.js'
+import { atBoundaryStart, boundaryCoords, mapBoundary, maxKeepLines, nearestBoundary, selectRegion } from './richLines.js'
 
 const props = defineProps({
   modelValue: { type: String, required: true },
@@ -306,6 +306,11 @@ function publish(value) {
   emit('update:modelValue', value)
 }
 
+function blockBackspace(view, event) {
+  return props.task && kept > 0 && !view.composing && !event.isComposing &&
+    atBoundaryStart(view.state, kept)
+}
+
 const editor = useEditor({
   enableCoreExtensions: { clipboardTextSerializer: false },
   extensions: [
@@ -352,6 +357,7 @@ const editor = useEditor({
       return slice.content.textBetween(0, slice.content.size, '\n', '\n')
     },
     handleKeyDown(view, event) {
+      if (event.key === 'Backspace' && blockBackspace(view, event)) return true
       if (props.task && kept > 0 && !view.composing && (event.ctrlKey || event.metaKey) &&
           !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'a') {
         return selectRegion(view, kept)
@@ -363,6 +369,11 @@ const editor = useEditor({
     },
     attributes: { 'aria-label': '任务正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' },
     handleDOMEvents: {
+      beforeinput(view, event) {
+        if (!/^delete.*Backward$/.test(event.inputType) || !blockBackspace(view, event)) return false
+        event.preventDefault()
+        return true
+      },
       click(_, event) {
         if (event.target.closest('a')) event.preventDefault()
       },

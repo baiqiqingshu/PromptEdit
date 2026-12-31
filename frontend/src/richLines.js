@@ -84,14 +84,31 @@ export function boundaryCoords(view, count) {
 
 export function mapBoundary(tr, count) {
   if (!count || !tr.docChanged) return count
-  const row = rows(tr.before)[count]
+  const before = rows(tr.before)
+  const row = before[count]
   if (!row) return rows(tr.doc).length
   // Inserting at the first unprotected character belongs below the line.
-  const pos = tr.mapping.map(row.from, -1)
+  const { pos, deletedBefore } = tr.mapping.mapResult(row.from, -1)
   const next = lineAt(tr.doc, pos)
+  // Removing an empty first block can leave its anchor between blocks.
+  // Keep the gap before the next row, not inside the last protected row.
+  if (deletedBefore && row.from === row.to && tr.before.resolve(row.from).parent.isTextblock &&
+      !tr.doc.resolve(pos).parent.inlineContent) {
+    const end = tr.mapping.mapResult(before[count - 1].to, -1)
+    if (!end.deleted && end.pos <= pos) {
+      const line = rows(tr.doc)[next]
+      return line.from < pos || line.closing ? next + 1 : next
+    }
+  }
   // Adjacent code blocks share a position between the two hidden fences.
   const previous = rows(tr.doc)[next - 1]
   return row.closing && previous?.closing && previous.from === pos ? next - 1 : next
+}
+
+export function atBoundaryStart({ doc, selection }, count) {
+  const row = rows(doc)[count]
+  return !!row && !!selection.$cursor &&
+    selection.from === Selection.findFrom(doc.resolve(row.from), 1, true)?.from
 }
 
 export function selectRegion(view, count) {
