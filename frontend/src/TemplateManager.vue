@@ -4,7 +4,7 @@ import { ArrowLeft, Code2, FileText, Layers, Link2, PenLine, Plus, Save, Search,
 import RichBody from './RichBody.vue'
 import ImageLinks from './ImageLinks.vue'
 import { pasteBodyData } from './imagePaste.js'
-import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-vue-next'
+import { ChevronRight, Ellipsis, Folder, FolderPlus, ListPlus } from 'lucide-vue-next'
 import { templateMoveRequest, useTemplateTree } from './templateTree.js'
 import { readSession, writeSession } from './session.js'
 
@@ -30,7 +30,6 @@ const parentId = ref('')
 const initialParent = ref('')
 const destinations = computed(() => rows.value.filter(item => item.kind === 'folder' &&
   item.id !== original.value?.id && !item.ancestors.some(a => a.id === original.value?.id)))
-const nonempty = computed(() => folder.value && original.value && templates.value.some(t => t.parentId === original.value.id))
 const title = ref('')
 const body = ref('')
 const dirty = computed(() => parentId.value !== initialParent.value ||
@@ -41,10 +40,11 @@ const busy = ref(false)
 const latest = computed(() => templates.value.find(t => t.id === original.value?.id))
 const changed = computed(() => !!original.value && (
   latest.value?.title !== original.value.title || latest.value?.body !== original.value.body ||
-  latest.value?.kind !== original.value.kind || latest.value?.parentId !== original.value.parentId
+  latest.value?.kind !== original.value.kind || (latest.value?.parentId || '') !== initialParent.value
 ))
+const missingParent = computed(() => !!parentId.value && !destinations.value.some(d => d.id === parentId.value))
 const canSave = computed(() => !busy.value && dirty.value && !!title.value.trim() && (folder.value || !!body.value.trim()) &&
-  (!parentId.value || destinations.value.some(d => d.id === parentId.value)))
+  !missingParent.value)
 const modeKey = 'prompttree.templateBodyMode'
 const source = ref(false)
 try {
@@ -125,12 +125,21 @@ async function pasteBody(event) {
 }
 
 async function choose(item, newFolder = false, target = '') {
-  if (item && original.value?.id === item.id && !changed.value) return
-  if (await requestClose()) {
-    editorKey.value++ // 切换或重新加载时隔离撤销历史。
-    collapsed.value.delete(target)
-    edit(item, newFolder, target || '')
-  }
+  if (busy.value) return false
+  if (item && original.value?.id === item.id && !changed.value) return true
+  if (!await requestClose()) return false
+  editorKey.value++ // 切换或重新加载时隔离撤销历史。
+  collapsed.value.delete(target)
+  edit(item, newFolder, target || '')
+  return true
+}
+
+async function renameFolder(item) {
+  if (item.id === original.value?.id && changed.value) return notify('请先处理当前目录的版本冲突')
+  if (!await choose(item)) return
+  await nextTick()
+  titleField.value?.focus()
+  titleField.value?.select()
 }
 
 async function close() {
@@ -140,6 +149,65 @@ async function close() {
 async function createTopic(item) {
   if (await requestClose()) emit('createTopic', item.id)
 }
+
+const menu = ref(null)
+const menuItem = ref(null)
+let trigger
+
+function dismissMenu(restore = false) {
+  if (restore) trigger?.focus({ preventScroll: true })
+  menuItem.value = null
+  trigger = null
+}
+
+function menuAction(action) {
+  const item = menuItem.value
+  dismissMenu(true)
+  action(item)
+}
+
+async function openMenu(event, item) {
+  if (trigger === event.currentTarget) return dismissMenu(true)
+  trigger = event.currentTarget
+  const box = trigger.getBoundingClientRect()
+  menuItem.value = item
+  await nextTick()
+  const el = menu.value
+  if (!el) return
+  el.style.left = `${Math.max(6, box.right - el.offsetWidth)}px`
+  el.style.top = `${box.bottom + el.offsetHeight + 10 <= innerHeight ? box.bottom + 4 : Math.max(6, box.top - el.offsetHeight - 4)}px`
+  el.querySelector('button:enabled')?.focus({ preventScroll: true })
+}
+
+function menuKey(event) {
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape') event.preventDefault()
+    return dismissMenu(true)
+  }
+  const items = [...menu.value.querySelectorAll('button:enabled')]
+  const i = items.indexOf(document.activeElement)
+  const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[event.key]
+  if (next == null) return
+  event.preventDefault()
+  items[(next + items.length) % items.length].focus()
+}
+
+watch(menuItem, (item, _, cleanup) => {
+  if (!item) return
+  const outside = e => {
+    if (!trigger?.contains(e.target) && !menu.value?.contains(e.target)) dismissMenu()
+  }
+  const hide = () => dismissMenu()
+  document.addEventListener('pointerdown', outside, true)
+  window.addEventListener('blur', hide)
+  window.addEventListener('resize', hide)
+  cleanup(() => {
+    document.removeEventListener('pointerdown', outside, true)
+    window.removeEventListener('blur', hide)
+    window.removeEventListener('resize', hide)
+  })
+})
+watch([results, busy, () => state.value.revision], () => dismissMenu())
 
 function shortcut(event) {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
@@ -180,25 +248,55 @@ async function save() {
 
 async function removeTemplate(item) {
   const current = item.id === original.value?.id
-  if (busy.value || (current && (changed.value || nonempty.value))) return
-  const warning = current && dirty.value ? '未保存的修改也将丢失。' : ''
   const directory = item.kind === 'folder'
-  const impact = directory ? '' : `将从引用它的 ${referenceCount(item.id)} 个节点中移除此模板。`
+  const affected = directory && [initialParent.value, parentId.value, latest.value?.parentId].includes(item.id)
+  if (busy.value) return
+  if (changed.value && (current || affected)) return notify(`请先处理当前${label.value}的版本冲突`)
   const revision = state.value.revision
-  if (!window.confirm(`确定永久删除「${item.title}」？\n${impact}${warning}此操作无法撤销。`)) return
+  const focus = directory && document.activeElement?.matches(':focus-visible') ? document.activeElement : null
+  const parent = templates.value.find(t => t.id === item.parentId)
+  const destination = parent ? `「${parent.title}」` : '根目录'
+  const impact = directory
+    ? `确定删除目录「${item.title}」？\n只删除这个目录，直接子目录和模板将移到上级（${destination}）。所有模板及其引用都会保留。`
+    : `确定永久删除「${item.title}」？\n将从引用它的 ${referenceCount(item.id)} 个节点中移除此模板。`
+  let warning = ''
+  if (current && dirty.value) warning = `\n当前${label.value}未保存的修改也将丢失。`
+  else if (directory && parentId.value === item.id && dirty.value) warning = `\n保留当前草稿，所属目录改为${destination}。`
+  if (!window.confirm(`${impact}${warning}\n此操作无法撤销。`)) return
   busy.value = true
   try {
-    await run({ op: 'deleteTemplate', id: item.id }, revision)
+    if (directory) {
+      await run({ op: 'dissolveTemplateFolder', id: item.id }, revision)
+      collapsed.value.delete(item.id)
+    } else {
+      await run({ op: 'deleteTemplate', id: item.id }, revision)
+    }
     notify(directory ? '目录已删除' : '模板已删除')
     if (current) {
       search.value = ''
       editorKey.value++
-      edit(templates.value.find(t => t.id === initialParent.value) || templates.value[0])
+      if (!templates.value.length) writeSession(selectionKey, '')
+      edit(templates.value.find(t => t.id === item.parentId) || templates.value[0])
+    } else if (affected) {
+      // 只同步本次上移造成的父级变化，不重载编辑器或覆盖草稿中另选的目录。
+      const target = item.parentId || ''
+      if (initialParent.value === item.id) {
+        initialParent.value = target
+        if (original.value) original.value.parentId = target
+      }
+      if (parentId.value === item.id) parentId.value = target
     }
   } catch {
     // run 已提示错误，保留当前选择。
   } finally {
     busy.value = false
+    if (focus) nextTick(() => {
+      if (document.activeElement !== document.body) return
+      const list = templateList.value
+      const fallback = list?.querySelector('.current .item') || list?.querySelector('.item') || titleField.value
+      const target = focus.isConnected ? focus : fallback
+      target?.focus()
+    })
   }
 }
 
@@ -291,7 +389,8 @@ async function handleDrag(event, target) {
             <button title="在根目录新建目录" :disabled="busy" @click="choose(null, true)"><FolderPlus :size="16" /></button>
             <button class="create" title="在根目录新建模板" :disabled="busy" @click="choose(null)"><Plus :size="17" /></button>
           </div>
-          <div ref="templateList" class="list" @dragover.self="handleDrag($event)" @drop.self="handleDrag($event)" @dragleave="leaveTarget">
+          <div ref="templateList" class="list" @scroll="dismissMenu()"
+            @dragover.self="handleDrag($event)" @drop.self="handleDrag($event)" @dragleave="leaveTarget">
             <div v-for="item in results" :key="item.id" class="entry"
               :class="{ current: original?.id === item.id, dragging: dragging?.id === item.id, inside: inside === item.id,
                 before: dropTarget?.beforeId === item.id, after: dropTarget?.afterId === item.id }"
@@ -302,20 +401,33 @@ async function handleDrag(event, target) {
                 :aria-expanded="!collapsed.has(item.id)" @click="toggleFolder(item.id)"><ChevronRight :size="15" /></button>
               <button class="item" :aria-pressed="original?.id === item.id"
                 :title="path(item)" :disabled="busy" @click="$event.detail < 2 && choose(item)"
+                @keydown.f2.prevent="item.kind === 'folder' && renameFolder(item)"
                 @dblclick="item.kind === 'folder' && !search.trim() && toggleFolder(item.id)">
                 <Folder v-if="item.kind === 'folder'" :size="14" /><FileText v-else :size="14" />
-                <strong>{{ search.trim() ? path(item) : item.title }}</strong>
+                <span v-if="search.trim() && item.ancestors.length" class="prefix">{{ item.ancestors.map(a => a.title).join(' / ') }} /</span>
+                <strong>{{ item.title }}</strong>
               </button>
               <button class="quick add" :title="item.kind === 'folder' ? '在此目录新建模板' : '新建同级模板'"
                 :disabled="busy" @click="choose(null, false, item.kind === 'folder' ? item.id : item.parentId)"><Plus :size="15" /></button>
-              <button class="quick" :title="item.kind === 'folder' ? '新建子目录' : '新建同级目录'"
-                :disabled="busy" @click="choose(null, true, item.kind === 'folder' ? item.id : item.parentId)"><FolderPlus :size="15" /></button>
-              <button v-if="item.kind === 'folder'" class="quick" title="从该目录创建专题" aria-label="从该目录创建专题"
-                :disabled="busy" @click="createTopic(item)"><ListPlus :size="15" /></button>
-              <button v-else class="quick remove" title="删除模板"
-                :disabled="busy || (original?.id === item.id && changed)" @click="removeTemplate(item)"><Trash2 :size="14" /></button>
+              <button v-if="item.kind === 'folder'" class="quick" title="目录操作：重命名、新建子目录、创建专题、删除目录"
+                :aria-label="`目录操作：${path(item)}`" aria-haspopup="menu" :aria-expanded="menuItem?.id === item.id"
+                :disabled="busy" @click="openMenu($event, item)" @keydown.down.prevent="openMenu($event, item)"><Ellipsis :size="17" /></button>
+              <template v-else>
+                <button class="quick" title="新建同级目录"
+                  :disabled="busy" @click="choose(null, true, item.parentId)"><FolderPlus :size="15" /></button>
+                <button class="quick remove" title="删除模板"
+                  :disabled="busy || (original?.id === item.id && changed)" @click="removeTemplate(item)"><Trash2 :size="14" /></button>
+              </template>
             </div>
             <p v-if="!results.length">{{ templates.length ? '未找到匹配的模板' : '暂无模板' }}</p>
+          </div>
+          <div v-if="menuItem" ref="menu" class="folder-menu" role="menu" :aria-label="path(menuItem)" @keydown="menuKey">
+            <button role="menuitem" tabindex="-1" :disabled="original?.id === menuItem.id && changed"
+              @click="menuAction(renameFolder)"><PenLine />重命名目录<span>F2</span></button>
+            <button role="menuitem" tabindex="-1" @click="menuAction(item => choose(null, true, item.id))"><FolderPlus />新建子目录</button>
+            <button role="menuitem" tabindex="-1" @click="menuAction(createTopic)"><ListPlus />从该目录创建专题</button>
+            <button role="menuitem" tabindex="-1" class="danger" :disabled="original?.id === menuItem.id && changed"
+              @click="menuAction(removeTemplate)"><Trash2 />删除目录</button>
           </div>
         </aside>
       <div class="workspace">
@@ -338,18 +450,19 @@ async function handleDrag(event, target) {
           </div>
           <div class="heading">
             <label for="template-title">{{ label }}名称</label>
-            <button v-if="original" type="button" class="danger" :disabled="busy || changed || nonempty" @click="removeTemplate(original)">
-              <Trash2 :size="16" />{{ nonempty ? '请先清空目录' : '删除' + label }}
+            <button v-if="original" type="button" class="danger" :disabled="busy || changed" @click="removeTemplate(original)">
+              <Trash2 :size="16" />删除{{ label }}
             </button>
           </div>
           <input id="template-title" ref="titleField" v-model="title" :disabled="busy" :placeholder="folder ? '输入目录名称，回车保存' : '例如：输出格式'" required />
           <label class="destination">所属目录
             <select v-model="parentId" :disabled="busy">
               <option value="">根目录</option>
+              <option v-if="missingParent" :value="parentId" disabled>原目录已不可用，请重新选择</option>
               <option v-for="d in destinations" :key="d.id" :value="d.id">{{ path(d) }}</option>
             </select>
           </label>
-          <p v-if="folder">拖到同类项的上、下边缘可排序，拖到目录中部可移入，拖到顶部可移至根级。目录右侧可添加模板、子目录或创建专题。</p>
+          <p v-if="folder">在左侧目录的更多操作中可重命名、新建子目录、创建专题或删除目录。拖到同类项的上、下边缘可排序，拖到目录中部可移入，拖到顶部可移至根级。</p>
           <template v-else>
           <div class="body-heading">
             <span id="body-label">模板内容</span>
@@ -429,14 +542,26 @@ aside {
 .entry .item { flex: 1; min-width: 0; justify-content: flex-start; height: 100%; gap: 5px; }
 .item:first-child { margin-left: 16px; }
 .item svg, .fold, .quick { flex: none; color: var(--subtle); }
-.item strong { font-weight: 400; text-overflow: ellipsis; overflow: hidden; }
+.item strong, .prefix { font-weight: 400; text-overflow: ellipsis; overflow: hidden; }
+.prefix { max-width: 45%; color: var(--subtle); }
 .quick.add { color: var(--warm); background: #ffab7014; }
-.current, .current svg, .current strong { color: white; font-weight: 600; }
+.current, .current svg, .current strong, .current .prefix { color: white; font-weight: 600; }
 .current .add { background: #ffffff25; }
+.entry button:focus-visible { outline-offset: -2px; }
+.quick[aria-expanded=true] { color: white; background: #ffffff20; }
 .entry .quick.add:hover:enabled { background: var(--warm); color: var(--nav); }
 .entry .quick.remove:hover:enabled { background: #a2322b; color: white; }
 .quick:hover svg { color: inherit; }
 .list p { text-align: center; color: var(--subtle); margin: 38px auto; }
+.folder-menu {
+  position: fixed; z-index: 90; padding: 5px; width: 164px; max-height: calc(100vh - 12px); overflow: auto;
+  color: var(--ink); background: var(--paper); border-radius: 10px; box-shadow: 0 8px 26px #13244838;
+}
+.folder-menu button { width: 100%; height: 30px; justify-content: start; padding: 0 8px; outline-offset: -2px; }
+.folder-menu button:not(.danger):enabled:is(:hover, :focus-visible) { background: var(--soft); color: var(--accent); }
+.folder-menu .danger:enabled:focus-visible { background: #fff1ef; }
+.folder-menu svg { width: 15px; height: 15px; }
+.folder-menu span { margin-left: auto; color: var(--muted); }
 .destination { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .destination select { flex: 1; min-width: 0; padding: 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 form p { color: var(--muted); }

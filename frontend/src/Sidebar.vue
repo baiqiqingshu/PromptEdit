@@ -9,7 +9,7 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Check, ChevronRight, Database, Ellipsis, FilePlus2, FileText, Folder, FolderInput,
-  FolderOpen, FolderPlus, GitFork, LayoutTemplate, Pencil, Plus, Search,
+  FolderOpen, FolderPlus, LayoutTemplate, Pencil, Plus, Search,
   Tags, Trash2, X
 } from 'lucide-vue-next'
 import UpdatedDateFilter from './UpdatedDateFilter.vue'
@@ -418,9 +418,9 @@ async function submit() {
 </script>
 
 <template>
-  <aside ref="sidebar" class="sidebar" :class="{ mini }" aria-label="PromptTree">
+  <aside ref="sidebar" class="sidebar" :class="{ mini }" aria-label="PromptEdit">
     <header>
-      <div class="brand fade"><GitFork :size="24" :stroke-width="2.3" />PromptTree</div>
+      <div class="brand fade"><img src="/appicon.svg" width="28" height="28" alt="" draggable="false" />PromptEdit</div>
       <button class="toggle" :title="toggleLabel + ' (Ctrl+\\)'" :aria-label="toggleLabel"
         :aria-expanded="!mini" @click="toggleSidebar"><b aria-hidden="true"><i /></b></button>
     </header>
@@ -577,7 +577,7 @@ async function submit() {
 header, .tools, .search, .section, .row, button, .actions, .buttons { display: flex; align-items: center; }
 header { flex: 0 0 var(--bar-height); padding: 0 15px; justify-content: end; }
 .brand { position: absolute; left: 14px; display: flex; align-items: center; gap: 7px; color: white; font-size: 18px; font-weight: 700; letter-spacing: -.5px; }
-.brand svg { color: var(--warm); }
+.brand img { flex-shrink: 0; }
 .toggle { position: relative; width: 34px; height: 34px; flex: none; color: var(--subtle); }
 .toggle b { position: relative; width: 19px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1.6px currentColor; overflow: hidden; }
 .toggle i { position: absolute; inset: 0 auto 0 0; width: 8px; background: currentColor; transition: width .45s var(--fold); }

@@ -397,6 +397,8 @@ func (s *State) apply(q request, out *response) error {
 		return nil
 	case "moveTemplate":
 		return s.moveTemplate(q, out)
+	case "dissolveTemplateFolder":
+		return s.dissolveTemplateFolder(q.ID)
 	case "template", "deleteTemplate":
 		return s.editTemplate(q, out)
 	case "deleteHistory":
@@ -555,6 +557,35 @@ func (s *State) editTemplate(q request, out *response) error {
 		s.Templates[i] = t
 	}
 	out.ID = t.ID
+	return nil
+}
+
+func (s *State) dissolveTemplateFolder(id string) error {
+	i := s.templateIndex(id)
+	if id == "" || i < 0 {
+		return errors.New("模板目录不存在")
+	}
+	folder := s.Templates[i]
+	if folder.Kind != "folder" {
+		return errors.New("只能解散模板目录")
+	}
+
+	// 直接子项可能散落在目录前后，按原序收集并记录移除它们后的目录位置。
+	var children []Template
+	kept := s.Templates[:0]
+	pos := 0
+	for j, t := range s.Templates {
+		switch {
+		case j == i:
+			pos = len(kept)
+		case t.ParentID == id:
+			t.ParentID = folder.ParentID
+			children = append(children, t)
+		default:
+			kept = append(kept, t)
+		}
+	}
+	s.Templates = slices.Insert(kept, pos, children...)
 	return nil
 }
 

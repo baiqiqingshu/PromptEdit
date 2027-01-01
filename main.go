@@ -16,7 +16,7 @@ var assets embed.FS
 func main() {
 	app := &App{}
 	err := wails.Run(&options.App{
-		Title:     "PromptTree",
+		Title:     "PromptEdit · 提示词编辑器",
 		Frameless: runtime.GOOS == "windows",
 		Width:     1360,
 		Height:    880,

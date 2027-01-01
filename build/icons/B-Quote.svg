@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="persimmon" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#FF933E"/>
+      <stop offset=".6" stop-color="#F5542F"/>
+      <stop offset="1" stop-color="#CB272C"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="36" fill="url(#persimmon)"/>
+  <path fill="#FFFAE9" d="M25 68V57Q25 32 53 25L57 36Q42 42 42 52H54Q59 52 59 57V73Q59 78 54 78H35Q25 78 25 68ZM69 68V57Q69 32 97 25L101 36Q86 42 86 52H98Q103 52 103 57V73Q103 78 98 78H79Q69 78 69 68Z"/>
+  <rect x="25" y="90" width="78" height="12" rx="6" fill="#72212C"/>
+</svg>

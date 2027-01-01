@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
-import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, GitFork, Save, X } from 'lucide-vue-next'
+import { AlertCircle, CheckCircle2, FilePlus2, FolderPlus, Save, X } from 'lucide-vue-next'
 import Sidebar from './Sidebar.vue'
 import NodeTabs from './NodeTabs.vue'
 import Editor from './Editor.vue'
@@ -216,7 +216,7 @@ async function create(kind, options) {
       <Topic v-else :key="selected.id" class="pane" />
     </div>
     <main v-else class="pane empty">
-      <div class="mark" aria-hidden="true"><GitFork :size="42" /></div>
+      <img class="mark" src="/appicon.svg" width="72" height="72" alt="" />
       <template v-if="ready">
         <h1>{{ state.nodes.length ? '未打开标签' : '创建第一个任务' }}</h1>
         <p>{{ state.nodes.length ? '从侧栏选择任务或专题。' : '用任务编写提示词，或新建专题整理相关任务。' }}</p>
@@ -271,18 +271,7 @@ async function create(kind, options) {
 .documents :deep(.editor > header .tools) { flex: none; }
 .empty, .veil { display: grid; place-content: center; justify-items: center; }
 .empty { overflow: auto; padding: 24px 24px 9vh; text-align: center; }
-.mark {
-  display: grid;
-  place-items: center;
-  width: 72px;
-  height: 72px;
-  margin-bottom: 20px;
-  color: var(--warm);
-  background: var(--nav);
-  border-radius: 14px;
-  box-shadow: 0 6px 16px #15223d20;
-}
-.mark :deep(circle) { fill: var(--paper); stroke: var(--paper); }
+.mark { margin-bottom: 20px; }
 h1, h2 { margin: 0; line-height: 1.4; font-weight: 600; }
 h1 { font-size: 20px; }
 p { margin: 7px 0 16px; color: var(--muted); overflow-wrap: anywhere; }

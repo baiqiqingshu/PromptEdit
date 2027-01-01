@@ -2,7 +2,7 @@
 import { computed, inject, ref } from 'vue'
 import TemplatePanel from './TemplatePanel.vue'
 import TopicParams from './TopicParams.vue'
-import { ChevronRight, Clock3, FileText, Folder, FolderOpen, FolderPlus, GitFork, ListTree, Pencil, Plus, Tags } from 'lucide-vue-next'
+import { ChevronRight, Clock3, FileText, Folder, FolderOpen, FolderPlus, ListTree, Pencil, Plus, Tags } from 'lucide-vue-next'
 
 const { state, selected, select, createNode, patch } = inject('workspace')
 const creating = ref(false)
@@ -72,8 +72,8 @@ function rename(event) {
       </div>
     </header>
     <div v-if="!selected && !state.nodes.length" class="welcome empty">
-      <div class="symbol"><GitFork :size="32" /></div>
-      <h1>开始使用 PromptTree</h1>
+      <img src="/appicon.svg" width="64" height="64" alt="" draggable="false" />
+      <h1>开始使用 PromptEdit</h1>
       <p>用专题整理相关任务，也可以直接创建一条任务。</p>
       <div class="actions">
         <button class="secondary" @click="create('topic')"><FolderPlus :size="16" />新建专题</button>
@@ -189,7 +189,7 @@ small, time { font-size: 12px; font-variant-numeric: tabular-nums; }
 .tags span { font-size: 12px; color: var(--accent); background: var(--soft); padding: 3px 7px; border-radius: 5px; }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--muted); }
 .welcome { flex: 1; padding-bottom: 7vh; }
-.welcome .symbol { width: 62px; height: 62px; margin-bottom: 22px; border-radius: 18px; }
+.welcome > img { flex-shrink: 0; margin-bottom: 22px; }
 .welcome .actions { margin-top: 24px; color: var(--ink); }
 .placeholder { border-top: 1px solid var(--line); padding: 38px 0; }
 h3 { margin: 13px 0 0; font-size: 15px; color: var(--ink); }
