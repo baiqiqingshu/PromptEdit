@@ -234,14 +234,23 @@ function insertCodeBlock() {
   focus()
 }
 
+function codeSelection({ selection: { $from, $to }, storedMarks }) {
+  return $from.sameParent($to) && ($from.parent.type.spec.code ||
+    (storedMarks ?? $from.marks()).some(mark => mark.type.spec.code))
+}
+
 function pasteText(view, text, template = false, pos) {
   const { doc, schema, tr } = view.state
   if (pos != null) tr.setSelection(Selection.near(doc.resolve(pos)))
   const { selection, storedMarks } = tr
-  const { $from, $to } = selection
+  const { $from } = selection
   const marks = storedMarks ?? $from.marks()
-  const inCodeBlock = $from.parent.type.spec.code && $from.sameParent($to)
-  const inCode = inCodeBlock || ($from.sameParent($to) && marks.some(mark => mark.type.spec.code))
+  const inCode = codeSelection(tr)
+  if (inCode && $from.parent.type.spec.code) {
+    tr.insertText(text.replace(/\r\n?/g, '\n'))
+    view.dispatch(closeHistory(tr).scrollIntoView())
+    return
+  }
   if (!inCode) text = normalizePrompt(text)
   const wholeBody = !inCode && selectsBody(tr)
   const inlineMarker = !wholeBody && bulletPrefix.test(text) &&
@@ -271,8 +280,6 @@ function pasteText(view, text, template = false, pos) {
       })
       content = Fragment.fromArray(inline)
     }
-  } else if (inCodeBlock) {
-    content = Fragment.from(schema.text(text.replace(/\r\n?/g, '\n')))
   } else {
     const nodes = []
     text.split(/\r\n?|\n/).forEach((line, i) => {
@@ -609,7 +616,11 @@ function skillCursor() {
   }
 }
 
-defineExpose({ focus, focusEnd, insertPaths, insertText, skillCursor, dropPoint })
+function inCode() {
+  return editor.value && codeSelection(editor.value.state)
+}
+
+defineExpose({ focus, focusEnd, insertPaths, insertText, skillCursor, dropPoint, inCode })
 
 const tools = [
   ['一级标题', Heading1, 'heading', 'toggleHeading', { level: 1 }],

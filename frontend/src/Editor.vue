@@ -15,7 +15,7 @@ import { codeBlockKey, codeBlockTitle, wrapSourceCode } from './codeBlock.js'
 import SkillMenu from './SkillMenu.vue'
 import { sourceSkillCursor } from './skillCursor.js'
 import ImageLinks from './ImageLinks.vue'
-import { pasteImages } from './imagePaste.js'
+import { pasteBodyData } from './imagePaste.js'
 import { cleanClipboard as clean } from './orderedPrompt.js'
 import { effectiveIds } from './topicTemplates.js'
 import { matchTaskShortcut, shortcutTitle } from './taskShortcuts.js'
@@ -385,7 +385,7 @@ function pasteBody(event) {
   const focused = document.activeElement
   const position = selectionPosition(field)
 
-  return pasteImages(event, paths => {
+  return pasteBodyData(event, editor, field, paths => {
     // Never restore a stale selection or take focus back after an asynchronous save.
     if (!current() || historyOpen.value || preview.value !== null ||
         field !== body.value || editor !== rich.value || value !== bodyModel.value ||

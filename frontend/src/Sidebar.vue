@@ -13,6 +13,7 @@ import {
   Tags, Trash2, X
 } from 'lucide-vue-next'
 import UpdatedDateFilter from './UpdatedDateFilter.vue'
+import SearchDialog from './SearchDialog.vue'
 import WorkspaceSwitcher from './WorkspaceSwitcher.vue'
 import { storageInfo, readSession, writeSession } from './session.js'
 
@@ -35,6 +36,7 @@ function ancestors(node) {
 }
 
 const query = ref('')
+const searchOpen = ref(false)
 const tag = ref('')
 const defaultDate = () => ({ preset: 'all', start: '', end: '' })
 const updatedDate = ref(defaultDate())
@@ -63,12 +65,12 @@ const dateRange = computed(() => {
 })
 const searchLabel = computed(() => dateRange.value ? '搜索（已按更新日期筛选）' : '搜索')
 const tags = computed(() => [...new Set(nodes.value.flatMap(n => n.tags))].sort((a, b) => a.localeCompare(b, 'zh-CN')))
-const filtering = computed(() => !!(query.value.trim() || tag.value || dateRange.value))
+const filtering = computed(() => !!(tag.value || dateRange.value))
 const collapsed = ref(new Set())
 const filteredCollapsed = ref(new Set())
 const hiddenBranches = computed(() => filtering.value ? filteredCollapsed.value : collapsed.value)
 const revealedId = ref('')
-watch([query, tag, dateRange], () => {
+watch([tag, dateRange], () => {
   revealedId.value = ''
   filteredCollapsed.value.clear()
 }, { flush: 'sync' })
@@ -76,6 +78,7 @@ watch(tags, (list, previous) => {
   if (previous.includes(tag.value) && !list.includes(tag.value)) tag.value = ''
 })
 watch(storageInfo, info => {
+  searchOpen.value = false
   if (!info) return
   const saved = readSession('sidebar', {}) || {}
   query.value = typeof saved.query === 'string' ? saved.query : ''
@@ -96,7 +99,7 @@ watch([query, tag, updatedDate, collapsed, filteredCollapsed], () => {
   })
 }, { deep: true })
 function reset() {
-  query.value = tag.value = ''
+  tag.value = ''
   updatedDate.value = defaultDate()
 }
 function toggle(id) {
@@ -104,20 +107,20 @@ function toggle(id) {
   if (set.has(id)) set.delete(id)
   else set.add(id)
 }
+function matchesDate(time) {
+  const range = dateRange.value
+  if (!range) return true
+  const date = new Date(time)
+  if (time == null || Number.isNaN(date.getTime())) return false
+  const day = localDay(date)
+  return (!range.start || day >= range.start) && (!range.end || day <= range.end)
+}
 const matches = computed(() => {
   if (!filtering.value) return null
   const found = new Set()
-  const keyword = query.value.trim().toLowerCase()
-  const range = dateRange.value
   for (const n of nodes.value) {
     if (tag.value && !n.tags.includes(tag.value)) continue
-    if (range) {
-      const date = new Date(n.updatedAt)
-      if (n.updatedAt == null || Number.isNaN(date.getTime())) continue
-      const day = localDay(date)
-      if ((range.start && day < range.start) || (range.end && day > range.end)) continue
-    }
-    if (keyword && ![n.title, n.body, ...n.tags].some(s => s.toLowerCase().includes(keyword))) continue
+    if (!matchesDate(n.updatedAt)) continue
     found.add(n.id)
     for (const p of ancestors(n)) found.add(p.id)
   }
@@ -318,7 +321,6 @@ function closePopup(event) {
   if (!event?.target?.closest?.('[data-side-popup]')) popup.value = ''
 }
 const sidebar = ref(null)
-const searchInput = ref(null)
 const preference = 'prompttree.sidebar.mini'
 const mini = ref(false)
 try { mini.value = localStorage.getItem(preference) === 'true' } catch { /* 存储不可用时默认展开 */ }
@@ -329,11 +331,17 @@ function toggleSidebar() {
   mini.value = !mini.value
   try { localStorage.setItem(preference, String(mini.value)) } catch { /* 本次会话仍可切换 */ }
 }
-async function openFilter(tagsOnly) {
+async function openTags() {
   toggleSidebar()
   await nextTick()
-  if (tagsOnly) popup.value = 'tags'
-  else searchInput.value?.focus({ preventScroll: true })
+  popup.value = 'tags'
+}
+async function openResult(id) {
+  searchOpen.value = false
+  try {
+    await select(id)
+    await revealCurrent()
+  } catch { /* App 已提示 */ }
 }
 function onKeydown(event) {
   if (event.key === 'Escape') popup.value = ''
@@ -417,8 +425,8 @@ async function submit() {
         :aria-expanded="!mini" @click="toggleSidebar"><b aria-hidden="true"><i /></b></button>
     </header>
     <div v-if="mini" class="rail">
-      <button :title="searchLabel" :aria-label="searchLabel" :class="{ chosen: query.trim() || dateRange }" @click="openFilter(false)"><Search :size="17" /></button>
-      <button title="标签筛选" aria-label="标签筛选" :class="{ chosen: tag }" @click="openFilter(true)"><Tags :size="17" /></button>
+      <button :title="searchLabel" :aria-label="searchLabel" :class="{ chosen: dateRange }" @click="searchOpen = true"><Search :size="17" /></button>
+      <button title="标签筛选" aria-label="标签筛选" :class="{ chosen: tag }" @click="openTags"><Tags :size="17" /></button>
       <template v-if="!multi">
         <button title="新建专题" aria-label="新建专题" @click="create('topic')"><FolderPlus :size="18" /></button>
         <button class="add" title="新建任务" aria-label="新建任务" @click="create('task')"><Plus :size="20" /></button>
@@ -427,10 +435,10 @@ async function submit() {
     <!-- 保持树挂载且视口尺寸不变，收起时保留筛选与滚动位置。 -->
     <div class="browser fade" :inert="mini">
     <div class="tools">
-      <label class="search">
+      <button class="search" :aria-label="searchLabel" aria-haspopup="dialog" @click="searchOpen = true">
         <Search :size="16" />
-        <input ref="searchInput" v-model="query" type="search" aria-label="搜索" placeholder="搜索标题、正文、标签" />
-      </label>
+        <span class="truncate">{{ query.trim() || '搜索标题、正文、标签' }}</span>
+      </button>
       <button class="filter" title="标签筛选" aria-label="标签筛选" data-side-popup :class="{ chosen: tag || popup === 'tags' }"
         @click="popup = popup === 'tags' ? '' : 'tags'"><Tags :size="17" /></button>
       <div v-if="popup === 'tags'" data-side-popup class="popover tag-list">
@@ -501,6 +509,8 @@ async function submit() {
       <WorkspaceSwitcher :mini="mini" />
     </footer>
     <Teleport to="body">
+      <SearchDialog v-if="searchOpen" v-model:query="query" v-model:tag="tag" v-model:date="updatedDate"
+        :matches-date="matchesDate" @close="searchOpen = false" @select="openResult" />
       <div v-if="popup === 'root'" class="popover node-menu" data-side-popup :style="position">
         <button @click="create('topic')"><FolderPlus />新建根级专题</button>
         <button @click="create('task')"><FilePlus2 />新建根级任务</button>
@@ -581,10 +591,7 @@ button:enabled:hover, .row:hover::after { background: var(--hover, var(--soft));
 svg { flex-shrink: 0; }
 .tools { margin: 2px 10px 0; position: relative; gap: 5px; color: var(--subtle); }
 .search, .filter { background: #ffffff0a; border: 1px solid #ffffff26; border-radius: 8px; height: 29px; }
-.search { flex: 1; min-width: 0; gap: 7px; padding: 0 9px; }
-.search:focus-within { border-color: #90afff; }
-.search input { background: none; border: 0; outline: none; font-size: 12px; color: white; color-scheme: dark; width: 100%; min-width: 0; padding: 0; }
-.search input::placeholder { color: var(--subtle); }
+.search { flex: 1; min-width: 0; gap: 7px; padding: 0 9px; justify-content: flex-start; }
 .filter { width: 29px; }
 .chosen, .chip { color: var(--warm); background: #ffab701a; }
 .chip { align-self: flex-start; margin: 9px 16px 0; max-width: 230px; padding: 4px 8px; font-size: 12px; }

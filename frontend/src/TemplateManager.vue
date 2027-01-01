@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { ArrowLeft, Code2, FileText, Layers, Link2, PenLine, Plus, Save, Search, Trash2 } from 'lucide-vue-next'
 import RichBody from './RichBody.vue'
 import ImageLinks from './ImageLinks.vue'
-import { pasteImages } from './imagePaste.js'
+import { pasteBodyData } from './imagePaste.js'
 import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-vue-next'
 import { templateMoveRequest, useTemplateTree } from './templateTree.js'
 import { readSession, writeSession } from './session.js'
@@ -118,7 +118,7 @@ async function pasteBody(event) {
   }
 
   try {
-    await pasteImages(event, insertPaths, notify)
+    await pasteBodyData(event, editor, field, insertPaths, notify)
   } catch (error) {
     notify(`无法粘贴图片：${error.message || error}`)
   }

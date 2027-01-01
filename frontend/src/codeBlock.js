@@ -22,7 +22,7 @@ export function fenceFor(text) {
 }
 
 // Don't split an existing fenced block with another pair of delimiters.
-function insideFence(prefix) {
+export function insideFence(prefix) {
   let fence = ''
   for (const line of prefix.split('\n')) {
     if (!fence) fence = line.match(/^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? ''
