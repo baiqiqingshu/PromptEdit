@@ -1,12 +1,14 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, Check, ChevronDown, Folder, GripVertical, Layers, Settings2, TextCursorInput } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Folder, GripVertical, Layers, Settings2 } from 'lucide-vue-next'
+import { cleanClipboard } from './orderedPrompt.js'
 import { startTemplateDrag } from './templateInsertion.js'
 import { appendFolderTemplates, useTemplateTree } from './templateTree.js'
 import { effectiveParams, replaceParams, templateSource } from './topicTemplates.js'
 
-const emit = defineEmits(['manage', 'insert', 'templateDrag'])
-const { state, selected, patch, run } = inject('workspace')
+const props = defineProps({ writeClipboard: Function })
+const emit = defineEmits(['manage', 'templateDrag'])
+const { state, selected, patch, run, notify } = inject('workspace')
 const expanded = ref(null)
 const list = ref(null)
 const { rows, visible, collapsed, toggleFolder, path } = useTemplateTree(computed(() => state.value.templates))
@@ -27,6 +29,33 @@ const groups = computed(() => {
     { title: '可用模板', active: false, count: available.length, items: visible.value.filter(item => shown.has(item.id)) },
   ]
 })
+
+const copiedId = ref(null)
+let copyTimer
+let copyRequest = 0
+function resetCopy() {
+  copyRequest++
+  clearTimeout(copyTimer)
+  copiedId.value = null
+}
+onBeforeUnmount(resetCopy)
+watch(() => selected.value?.id, resetCopy)
+
+async function copyTemplate(item) {
+  resetCopy()
+  const request = copyRequest
+  const text = cleanClipboard(renderBody(item))
+  if (!text) return notify('模板内容为空，未复制')
+  try {
+    await props.writeClipboard(text)
+  } catch {
+    if (request === copyRequest) notify('复制失败，请展开模板手动复制')
+    return
+  }
+  if (request !== copyRequest) return
+  copiedId.value = item.id
+  copyTimer = setTimeout(resetCopy, 1600)
+}
 
 const dragging = ref(null)
 const hint = ref(null)
@@ -218,8 +247,13 @@ async function move(id, offset, event) {
                 <ArrowDown :size="16" />
               </button>
             </div>
-            <button v-if="!topic" class="insert" :aria-label="`插入正文 ${item.title}`" title="直接插入正文，不改变拼接选择"
-              @mousedown.prevent @click="emit('insert', renderBody(item))"><TextCursorInput :size="16" /></button>
+            <button v-if="!topic" type="button" class="copy" :class="{ done: copiedId === item.id }"
+              :aria-label="`${copiedId === item.id ? '已复制模板' : '复制模板'} ${item.title}`"
+              :title="copiedId === item.id ? '已复制' : '复制模板内容'"
+              @mousedown.prevent @click.stop="copyTemplate(item)">
+              <Copy :size="16" aria-hidden="true" />
+              <Check :size="16" :stroke-width="2.8" aria-hidden="true" />
+            </button>
             <button :aria-expanded="expanded === item.id" :aria-label="`查看 ${item.title}`"
               :title="expanded === item.id ? '收起内容' : '查看内容'"
               @click="expanded = expanded === item.id ? null : item.id">
@@ -260,9 +294,21 @@ button:disabled { opacity: .32; cursor: default; }
 .folder { width: 100%; justify-content: flex-start; gap: 6px; padding-inline: 5px; font-weight: 600; height: 30px; }
 .folder svg { flex: none; }
 .folder[aria-expanded=false] svg:first-child { transform: rotate(-90deg); }
-.insert { color: var(--accent); flex: none; }
+/*! Adapted from DawnUI · 02 Instant · Copy Done (copy-done).
+ * Required Notice: Copyright 2026 清晨方白晓 (Fang Baixiao in the morning)
+ * PolyForm Noncommercial License 1.0.0 — see /DAWNUI-LICENSE.md.
+ * Commercial use requires prior permission from the author.
+ */
+.copy { display: grid; overflow: hidden; color: var(--accent); flex: none; }
+.copy svg { grid-area: 1 / 1; }
+.copy svg:last-child { transform: translateY(100%); opacity: 0; }
+.copy.done svg:first-child { transform: translateY(-100%); opacity: 0; }
+.copy.done svg:last-child { transform: none; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .copy svg { transition: transform .4s cubic-bezier(.34, 1.56, .64, 1), opacity .25s; }
+}
 @media (hover: hover) {
-  .row:not(:hover):not(:focus-within) .insert { opacity: 0; pointer-events: none; }
+  .row:not(:hover):not(:focus-within) .copy:not(.done) { opacity: 0; pointer-events: none; }
 }
 .folder, .row, .row label { cursor: grab; user-select: none; }
 .sort-handle { display: none; flex: none; align-items: center; width: 20px; height: 28px; color: var(--muted); }

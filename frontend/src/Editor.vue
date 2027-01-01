@@ -326,15 +326,6 @@ function draftDrag(event) {
   writeTemplate(text, point.pos)
 }
 
-function insertTemplate(text) {
-  if (!text || !canInsertTemplate()) return
-  drawer.value = false
-  historyOpen.value = false
-  nextTick(() => {
-    if (canInsertTemplate()) writeTemplate(text)
-  })
-}
-
 function writeTemplate(text, pos) {
   if (!source.value) return rich.value?.insertText(text, pos)
   const field = body.value
@@ -631,7 +622,7 @@ async function action(type) {
       <div v-if="narrow && drawer" class="shade" @click="drawer = false" />
       <div v-if="panelVisible" class="templates" :class="{ floating: narrow }">
         <button v-if="narrow" class="close" @click="drawer = false"><X />收起模板</button>
-        <TemplatePanel @insert="insertTemplate" @template-drag="setTemplateDrag" @manage="drawer = false; $emit('templates')" />
+        <TemplatePanel :write-clipboard="writeClipboard" @template-drag="setTemplateDrag" @manage="drawer = false; $emit('templates')" />
       </div>
       <Teleport to="body">
         <span v-if="dropCaret" class="drop-caret" :style="dropCaret" aria-hidden="true" />

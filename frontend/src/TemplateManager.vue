@@ -3,6 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { ArrowLeft, Code2, FileText, Layers, Link2, PenLine, Plus, Save, Search, Trash2 } from 'lucide-vue-next'
 import RichBody from './RichBody.vue'
 import ImageLinks from './ImageLinks.vue'
+import TemplateDeleteDialog from './TemplateDeleteDialog.vue'
 import { pasteBodyData } from './imagePaste.js'
 import { ChevronRight, Ellipsis, Folder, FolderPlus, ListPlus } from 'lucide-vue-next'
 import { templateMoveRequest, useTemplateTree } from './templateTree.js'
@@ -12,6 +13,7 @@ const emit = defineEmits(['close', 'dirty', 'createTopic'])
 const { state, run, notify } = inject('workspace')
 const selectionKey = 'lastTemplateId'
 const templateList = ref(null)
+const deleteDialog = ref(null)
 const titleField = ref(null)
 const rich = ref(null)
 const sourceField = ref(null)
@@ -246,56 +248,69 @@ async function save() {
   }
 }
 
-async function removeTemplate(item) {
-  const current = item.id === original.value?.id
-  const directory = item.kind === 'folder'
-  const affected = directory && [initialParent.value, parentId.value, latest.value?.parentId].includes(item.id)
+async function removeTemplate({ id, kind, title: name, parentId: parentKey }) {
   if (busy.value) return
+  const current = id === original.value?.id
+  const directory = kind === 'folder'
+  const affected = directory && [initialParent.value, parentId.value, latest.value?.parentId].includes(id)
   if (changed.value && (current || affected)) return notify(`请先处理当前${label.value}的版本冲突`)
   const revision = state.value.revision
-  const focus = directory && document.activeElement?.matches(':focus-visible') ? document.activeElement : null
-  const parent = templates.value.find(t => t.id === item.parentId)
-  const destination = parent ? `「${parent.title}」` : '根目录'
-  const impact = directory
-    ? `确定删除目录「${item.title}」？\n只删除这个目录，直接子目录和模板将移到上级（${destination}）。所有模板及其引用都会保留。`
-    : `确定永久删除「${item.title}」？\n将从引用它的 ${referenceCount(item.id)} 个节点中移除此模板。`
-  let warning = ''
-  if (current && dirty.value) warning = `\n当前${label.value}未保存的修改也将丢失。`
-  else if (directory && parentId.value === item.id && dirty.value) warning = `\n保留当前草稿，所属目录改为${destination}。`
-  if (!window.confirm(`${impact}${warning}\n此操作无法撤销。`)) return
+  const focus = document.activeElement
+  const target = parentKey || ''
+  let impact, draft
+  if (directory) {
+    const parent = templates.value.find(t => t.id === target)
+    const destination = parent ? `「${parent.title}」` : '根目录'
+    const children = templates.value.filter(t => t.parentId === id)
+    const folders = children.filter(t => t.kind === 'folder').length
+    const files = children.length - folders
+    const contents = [folders && `${folders} 个子目录`, files && `${files} 个模板`].filter(Boolean).join('和')
+    impact = contents
+      ? `${contents}将移至${destination}，模板内容和引用不变。`
+      : '这是一个空目录，不影响任何模板或引用。'
+    if (!current && parentId.value === id && dirty.value) draft = `当前草稿会保留，所属目录改为${destination}。`
+  } else {
+    const count = referenceCount(id)
+    impact = count ? `将同时移除 ${count} 个节点对该模板的引用。` : '目前没有节点引用此模板。'
+  }
+  // 从询问到提交共用同一把锁，避免快捷键保存、窗口关闭确认或重复删除。
   busy.value = true
   try {
+    if (!await deleteDialog.value.ask({
+      name, directory, label: directory ? '目录' : '模板', impact, draft, discard: current && dirty.value,
+    })) return
     if (directory) {
-      await run({ op: 'dissolveTemplateFolder', id: item.id }, revision)
-      collapsed.value.delete(item.id)
+      await run({ op: 'dissolveTemplateFolder', id }, revision)
+      collapsed.value.delete(id)
     } else {
-      await run({ op: 'deleteTemplate', id: item.id }, revision)
+      await run({ op: 'deleteTemplate', id }, revision)
     }
     notify(directory ? '目录已删除' : '模板已删除')
     if (current) {
       search.value = ''
       editorKey.value++
       if (!templates.value.length) writeSession(selectionKey, '')
-      edit(templates.value.find(t => t.id === item.parentId) || templates.value[0])
+      edit(templates.value.find(t => t.id === target) || templates.value[0])
     } else if (affected) {
       // 只同步本次上移造成的父级变化，不重载编辑器或覆盖草稿中另选的目录。
-      const target = item.parentId || ''
-      if (initialParent.value === item.id) {
+      if (initialParent.value === id) {
         initialParent.value = target
         if (original.value) original.value.parentId = target
       }
-      if (parentId.value === item.id) parentId.value = target
+      if (parentId.value === id) parentId.value = target
     }
   } catch {
     // run 已提示错误，保留当前选择。
   } finally {
     busy.value = false
-    if (focus) nextTick(() => {
+    nextTick(() => {
       if (document.activeElement !== document.body) return
       const list = templateList.value
       const fallback = list?.querySelector('.current .item') || list?.querySelector('.item') || titleField.value
-      const target = focus.isConnected ? focus : fallback
-      target?.focus()
+      // 编辑区的删除按钮可能已指向另一个模板。
+      const restore = focus?.isConnected && focus.matches('button:enabled') && templates.value.some(t => t.id === id)
+      const element = restore ? focus : fallback
+      element?.focus()
     })
   }
 }
@@ -372,6 +387,7 @@ async function handleDrag(event, target) {
 
 <template>
     <main class="manager" aria-label="模板管理">
+        <TemplateDeleteDialog ref="deleteDialog" />
         <aside aria-label="模板库">
           <div class="library">
             <Layers :size="20" />
