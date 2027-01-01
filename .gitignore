@@ -8,10 +8,12 @@
 *.log
 
 # Local workspaces and storage preferences
+/.agents/skills/promptedit/promptedit-install.json
+/.agents/skills/promptedit/bin/*
+!/.agents/skills/promptedit/bin/PromptEdit.exe
+!/.agents/skills/promptedit/bin/promptedit-cli.exe
 /.agents/skills/prompttree/prompttree-install.json
 /.agents/skills/prompttree/bin/*
-!/.agents/skills/prompttree/bin/PromptTree.exe
-!/.agents/skills/prompttree/bin/prompttree-cli.exe
 /data/
 /images/
 prompttree.portable

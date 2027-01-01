@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
-	"prompttree/internal/store"
+	"promptedit/internal/store"
 )
 
 func (a *App) PickBackupDirectory() (string, error) {

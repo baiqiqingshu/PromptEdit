@@ -65,9 +65,25 @@ func (loc Location) checkMarker(requireAvailable bool) (bool, error) {
 	return false, nil
 }
 
+// The new variable wins, but both must be unset to unlock storage changes.
+func workspaceEnv() (home, names string) {
+	home = os.Getenv("PROMPTEDIT_HOME")
+	legacy := os.Getenv("PROMPTTREE_HOME")
+	switch {
+	case home != "" && legacy != "":
+		return home, "PROMPTEDIT_HOME 和 PROMPTTREE_HOME"
+	case home != "":
+		return home, "PROMPTEDIT_HOME"
+	case legacy != "":
+		return legacy, "PROMPTTREE_HOME"
+	default:
+		return "", ""
+	}
+}
+
 func ResolveLocation() (Location, error) {
 	loc, err := locationPaths()
-	if home := os.Getenv("PROMPTTREE_HOME"); home != "" {
+	if home, _ := workspaceEnv(); home != "" {
 		loc.Mode = "env"
 		loc.Dir, err = filepath.Abs(home)
 		return loc, err
@@ -84,7 +100,7 @@ func ResolveLocation() (Location, error) {
 		return loc, nil
 	}
 	if loc.DefaultDir == "" {
-		return loc, errors.New("无法确定用户配置目录，可设置 PROMPTTREE_HOME 指向工作区")
+		return loc, errors.New("无法确定用户配置目录，可设置 PROMPTEDIT_HOME 指向工作区")
 	}
 	path := filepath.Join(loc.DefaultDir, "storage.json")
 	var cfg storageConfig
@@ -102,7 +118,7 @@ func ResolveLocation() (Location, error) {
 			return loc, fmt.Errorf("无法读取存储配置：%w", err)
 		}
 		if err := json.Unmarshal(data, &cfg); err != nil {
-			return loc, fmt.Errorf("请修复或备份后移走 %s，也可设置 PROMPTTREE_HOME：%w", path, err)
+			return loc, fmt.Errorf("请修复或备份后移走 %s，也可设置 PROMPTEDIT_HOME：%w", path, err)
 		}
 	}
 	switch {
@@ -118,7 +134,7 @@ func ResolveLocation() (Location, error) {
 			return loc, fmt.Errorf("%s 不是目录，请更改 %s", loc.Dir, path)
 		}
 	default:
-		return loc, fmt.Errorf("存储配置无效，请修复或备份后移走 %s，也可设置 PROMPTTREE_HOME", path)
+		return loc, fmt.Errorf("存储配置无效，请修复或备份后移走 %s，也可设置 PROMPTEDIT_HOME", path)
 	}
 	return loc, nil
 }
@@ -134,8 +150,11 @@ func SwitchLocation(current Location, mode, dir string) (Location, error) {
 }
 
 func changeLocation(current Location, mode, dir string, copyCurrent, existingOnly bool) (Location, error) {
-	if current.Mode == "env" || os.Getenv("PROMPTTREE_HOME") != "" {
-		return current, errors.New("请先取消 PROMPTTREE_HOME 并重启程序")
+	if _, names := workspaceEnv(); names != "" {
+		return current, fmt.Errorf("请先取消 %s 并重启程序", names)
+	}
+	if current.Mode == "env" {
+		return current, errors.New("当前工作区由环境变量指定，请先重启程序")
 	}
 	next, err := locationPaths()
 	if err != nil {

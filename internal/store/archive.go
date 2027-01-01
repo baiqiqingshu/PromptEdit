@@ -102,7 +102,7 @@ func writeBackup(dir, destination string) (string, error) {
 		return "", err
 	}
 	stamp := time.Now().Format("20060102-150405.000000000")
-	f, err := os.CreateTemp(filepath.Clean(destination), "PromptTree-"+stamp+"-*.tmp")
+	f, err := os.CreateTemp(filepath.Clean(destination), "PromptEdit-"+stamp+"-*.tmp")
 	if err != nil {
 		return "", err
 	}

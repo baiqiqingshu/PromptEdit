@@ -12,7 +12,7 @@ import (
 	"time"
 
 	wails "github.com/wailsapp/wails/v2/pkg/runtime"
-	"prompttree/internal/windowctl"
+	"promptedit/internal/windowctl"
 )
 
 type windowCommands struct {

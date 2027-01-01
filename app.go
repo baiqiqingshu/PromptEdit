@@ -13,7 +13,7 @@ import (
 	"unicode"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
-	"prompttree/internal/store"
+	"promptedit/internal/store"
 )
 
 type App struct {
@@ -89,7 +89,7 @@ func (a *App) OpenWorkspaceWindow(dir string) error {
 		return err
 	}
 	cmd := exec.Command(exe, existingWindowArg)
-	cmd.Env = append(os.Environ(), "PROMPTTREE_HOME="+filepath.Clean(dir))
+	cmd.Env = append(os.Environ(), "PROMPTTREE_HOME=", "PROMPTEDIT_HOME="+filepath.Clean(dir))
 	if err := cmd.Start(); err != nil {
 		return err
 	}

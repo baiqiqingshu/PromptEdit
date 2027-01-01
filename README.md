@@ -4,11 +4,11 @@ PromptEdit（原 PromptTree）是面向多轮 Agent 开发的 Windows 提示词�
 
 ## 开始使用
 
-解压 Windows x64 发布包，运行 `PromptTree.exe`。需要 Microsoft Edge WebView2 运行时。首次启动会看到演示内容，不会读取或迁移 Obsidian 笔记。
+解压 Windows x64 发布包，运行 `PromptEdit.exe`。需要 Microsoft Edge WebView2 运行时。首次启动会看到演示内容，不会读取或迁移 Obsidian 笔记。
 
-**从 PromptTree 升级**：关闭旧版后将新版解压到原目录。程序名、CLI、`prompttree` Skill、存储路径与会话键保持不变，原有草稿、模板、版本和设置无需手动导入。便携版请保留原目录的 `prompttree.portable` 和 `data`，不要只把程序解压到另一个空目录。
+**从 PromptTree 升级**：关闭旧版后将新版解压到原目录，运行 `PromptEdit.exe`。从 v0.21.0 起，桌面程序、CLI 和 Skill 分别改名为 `PromptEdit.exe`、`promptedit-cli.exe` 和 `promptedit`。请更新原有快捷方式和调用脚本。新版直接沿用旧工作区和 WebView2 用户配置，草稿、模板、版本、图片和界面偏好无需手动导入。便携版请保留原目录的 `prompttree.portable` 和 `data`，不要只把程序解压到另一个空目录。
 
-**只想安装 Skill？** 从 [最新发布](https://github.com/baiqiqingshu/PromptTree/releases/latest) 下载 `PromptTree-Skill-v版本号-windows-amd64.zip` 即可。它包含完整桌面端和 CLI，不需要另下桌面包。
+**只想安装 Skill？** 从 [最新发布](https://github.com/baiqiqingshu/PromptEdit/releases/latest) 下载 `PromptEdit-Skill-v版本号-windows-amd64.zip` 即可。它包含完整桌面端和 CLI，不需要另下桌面包。
 
 点击左侧放大镜打开搜索结果弹框。默认同时搜索当前内容和历史版本，可在弹框内关闭历史搜索，应用会记住选择。点击历史结果查看对应版本，不会覆盖当前草稿。
 
@@ -83,7 +83,7 @@ Windows 还会从当前用户的 `%APPDATA%\genmate\skills` 和 `%APPDATA%\genma
 
 ## 打开目录、链接和预览文件
 
-单击可视正文里的本地目录（例如 `D:\WorkProject\PromptTree`）或 HTTP(S) 链接，选择用资源管理器或默认浏览器打开。源码模式从编辑区下方的快捷入口操作。专题参数和任务属性中的「项目路径」旁也可直接打开目录，包括从上级继承的路径。
+单击可视正文里的本地目录（例如 `D:\WorkProject\PromptEdit`）或 HTTP(S) 链接，选择用资源管理器或默认浏览器打开。源码模式从编辑区下方的快捷入口操作。专题参数和任务属性中的「项目路径」旁也可直接打开目录，包括从上级继承的路径。
 
 在任务或模板正文中按 `Ctrl+V` 粘贴剪贴板图片。可视和源码模式都会将图片保存到当前工作区的 `images` 子目录，并在光标处插入本地绝对路径。单张图片上限为 32 MiB。普通文本照常粘贴，选取或拖入已有文件仍只引用原路径。
 
@@ -112,7 +112,7 @@ Windows 还会从当前用户的 `%APPDATA%\genmate\skills` 和 `%APPDATA%\genma
 
 便携模式需程序所在目录可写。搬到另一台电脑时一并复制两个 exe、`prompttree.portable` 和 `data` 目录。不要将唯一副本留在可能被清理的 `build/bin` 中。自定义目录适合放在构建目录以外的独立数据盘。
 
-`PROMPTTREE_HOME` 环境变量优先于便携标记和用户设置。若要通过界面切换，请先取消该变量再启动。桌面和 CLI 应放在同一目录并使用相同环境。数据以明文保存在本机，包括历史内容和文件路径，请勿写入密钥，不要提交个人数据。
+`PROMPTEDIT_HOME` 优先于旧变量 `PROMPTTREE_HOME`，两者都优先于便携标记和用户设置。若要通过界面切换，请先取消这两个变量再启动。桌面和 CLI 应放在同一目录并使用相同环境。数据以明文保存在本机，包括历史内容和文件路径，请勿写入密钥，不要提交个人数据。
 
 ### 定期备份
 
@@ -124,17 +124,17 @@ Windows 还会从当前用户的 `%APPDATA%\genmate\skills` 和 `%APPDATA%\genma
 
 ### 只下载 Skill
 
-把独立 ZIP 解压到 `%USERPROFILE%\.agents\skills`，确认解压后为 `prompttree\SKILL.md` 和 `prompttree\bin\`，不要多套一层目录。也可以直接取用仓库的 `.agents/skills/prompttree` 或桌面包中的 `skills/prompttree` **整个文件夹**。只复制 `SKILL.md` 不包含程序。已有同名 Skill 时请先检查来源，避免覆盖自定义内容。
+把独立 ZIP 解压到 `%USERPROFILE%\.agents\skills`，确认解压后为 `promptedit\SKILL.md` 和 `promptedit\bin\`，不要多套一层目录。也可以直接取用仓库的 `.agents/skills/promptedit` 或桌面包中的 `skills/promptedit` **整个文件夹**。只复制 `SKILL.md` 不包含程序。已有同名 Skill 时请先检查来源，避免覆盖自定义内容。
 
 刷新 Agent 的技能列表后即可使用。独立 Skill 无需安装脚本、配置 PATH 或联网下载程序。也可直接在 PowerShell 运行：
 
 ```powershell
-$bin = Join-Path $env:USERPROFILE '.agents\skills\prompttree\bin'
-'{"op":"list"}' | & (Join-Path $bin 'prompttree-cli.exe')
-Start-Process -FilePath (Join-Path $bin 'PromptTree.exe')
+$bin = Join-Path $env:USERPROFILE '.agents\skills\promptedit\bin'
+'{"op":"list"}' | & (Join-Path $bin 'promptedit-cli.exe')
+Start-Process -FilePath (Join-Path $bin 'PromptEdit.exe')
 ```
 
-第一条程序命令可独立查询，无需启动桌面；第二条用于打开桌面窗口。两者默认共用本机 PromptTree 存储设置。独立包不包含个人数据。若原程序使用便携模式，独立副本不会自动沿用原目录的 `data`，请先核对工作区。
+第一条程序命令可独立查询，无需启动桌面；第二条用于打开桌面窗口。两者默认共用本机存储设置。独立包不包含个人数据。若原程序使用便携模式，独立副本不会自动沿用原目录的 `data`，请先核对工作区。
 
 ### 从桌面包或项目安装与同步 Skill
 
@@ -144,29 +144,31 @@ Start-Process -FilePath (Join-Path $bin 'PromptTree.exe')
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-Skill.ps1
 ```
 
-这会把说明、内置桌面端和 CLI、许可安装到 `%USERPROFILE%\.agents\skills\prompttree`，供扫描该目录的 Agent 跨项目使用。已打开的 Agent 可能需要重启或刷新技能。受管安装优先使用 `prompttree-install.json` 指向的原程序，避免便携模式选错工作区。原程序移动后，可重新运行安装脚本更新定位。
+这会把说明、内置桌面端和 CLI、许可安装到 `%USERPROFILE%\.agents\skills\promptedit`，供扫描该目录的 Agent 跨项目使用。已打开的 Agent 可能需要重启或刷新技能。受管安装优先使用 `promptedit-install.json` 指向的原程序，避免便携模式选错工作区。原程序移动后，可重新运行安装脚本更新定位。
 
-项目源文件为 `.agents/skills/prompttree/SKILL.md`。运行 `package.ps1` 会同步从本项目安装的用户副本，不会自动接管其他来源。手动同步可重新执行安装命令；若解压到新路径，请在新目录运行该命令来更新 CLI 路径。加 `-SyncOnly` 只更新同来源的已有安装。遇到未托管目录或手改过的副本，安装器会拒绝覆盖，请先备份并移走冲突目录。
+**升级旧 Skill**：如果原先通过安装脚本安装了 `prompttree`，请先关闭旧程序，再运行新版安装脚本，不必提前解压独立 Skill。脚本会检查旧安装记录和文件哈希，将受管目录改名为 `promptedit`，同时更新程序路径。新旧目录同时存在、文件被手动改过或旧目录没有安装记录时不会自动合并。手动解压的旧 Skill 请先核对便携数据、备份和自定义内容，再单独升级。
 
-无需安装也能让 Agent 直接读取发布包的 `skills/prompttree/SKILL.md` 并使用同包 CLI，无需常驻 HTTP 服务。
+项目源文件为 `.agents/skills/promptedit/SKILL.md`。运行 `package.ps1` 会同步从本项目安装的用户副本，不会自动接管其他来源。手动同步可重新执行安装命令；若解压到新路径，请在新目录运行该命令来更新 CLI 路径。加 `-SyncOnly` 只更新同来源的已有安装。遇到未托管目录或手改过的副本，安装器会拒绝覆盖，请先备份并移走冲突目录。
+
+无需安装也能让 Agent 直接读取发布包的 `skills/promptedit/SKILL.md` 并使用同包 CLI，无需常驻 HTTP 服务。
 
 在解压目录运行 PowerShell：
 
 ```powershell
-'{"op":"list"}' | .\prompttree-cli.exe
+'{"op":"list"}' | .\promptedit-cli.exe
 ```
 
 返回完整工作区，包括历史和提示词。向外部 Agent 分享前请检查内容。写入时建议携带读取到的 `revision`，遇到冲突先重新读取并核对改动。
 
 ### 让 Agent 控制桌面窗口
 
-更新桌面端和 CLI 后重启 PromptEdit。可以对装有 `prompttree` Skill 的 Agent 说：「把当前任务正文改成……并刷新面板」或「切换到网站开发专题下的登录页任务」。CLI 也可以直接调用：
+更新桌面端和 CLI 后重启 PromptEdit。可以对装有 `promptedit` Skill 的 Agent 说：「把当前任务正文改成……并刷新面板」或「切换到网站开发专题下的登录页任务」。CLI 也可以直接调用：
 
 ```powershell
-'{"op":"windows"}' | .\prompttree-cli.exe
-'{"op":"focus","pid":1234}' | .\prompttree-cli.exe
-'{"op":"open","pid":1234,"id":"todo"}' | .\prompttree-cli.exe
-'{"op":"refresh","pid":1234}' | .\prompttree-cli.exe
+'{"op":"windows"}' | .\promptedit-cli.exe
+'{"op":"focus","pid":1234}' | .\promptedit-cli.exe
+'{"op":"open","pid":1234,"id":"todo"}' | .\promptedit-cli.exe
+'{"op":"refresh","pid":1234}' | .\promptedit-cli.exe
 ```
 
 将 `1234` 替换为 `windows` 返回的进程号，将 `todo` 替换为 `list` 返回的任务或专题 ID。只有一个匹配窗口时可省略 `pid`。`focus` 激活已有窗口，`open` 刷新并定位节点，`refresh` 只刷新数据。窗口命令只面向本机当前用户的相同工作区，不会启动新实例。遇到未保存模板或草稿冲突时，先在桌面端处理再切换。

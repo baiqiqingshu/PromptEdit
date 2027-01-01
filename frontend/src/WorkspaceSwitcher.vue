@@ -141,7 +141,7 @@ async function openWindow(dir) {
           </div>
         </template>
         <template v-else>
-          <p v-if="locked">PROMPTTREE_HOME 已锁定当前窗口，无法切换或新建。</p>
+          <p v-if="locked">环境变量已锁定当前工作区，无法切换或新建。优先使用 PROMPTEDIT_HOME，未设置时使用旧变量 PROMPTTREE_HOME。</p>
           <div v-if="current" class="row active">
             <Check :size="16" />
             <div class="info" :title="current">

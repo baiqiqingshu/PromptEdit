@@ -1,6 +1,6 @@
 /* Some CJK fonts give ASCII backslashes a full-width advance. */
 @font-face {
-  font-family: "PromptTree Backslash";
+  font-family: "PromptEdit Backslash";
   src: local("Arial"), local("Segoe UI");
   unicode-range: U+005C;
 }
@@ -22,12 +22,12 @@
   --bar-height: 48px;
   --default-font: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   /* 未选用户字体时让此变量失效，源码和存储路径仍回退到各自的等宽字体。 */
-  --user-text-font: "PromptTree Backslash", var(--user-font);
+  --user-text-font: "PromptEdit Backslash", var(--user-font);
   --body-leading: 1.5;
   --body-size: 13px;
   --ui-size: clamp(11px, var(--body-size), 15px);
   --compact-size: clamp(11px, var(--body-size) - 1px, 14px);
-  font: var(--ui-size)/1.4 "PromptTree Backslash", var(--user-font, var(--default-font));
+  font: var(--ui-size)/1.4 "PromptEdit Backslash", var(--user-font, var(--default-font));
   line-break: strict;
   -webkit-font-smoothing: antialiased;
 }

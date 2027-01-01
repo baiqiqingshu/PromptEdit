@@ -101,7 +101,7 @@ function apply() {
             </button>
           </div>
           <p class="path current"><Folder :size="17" />{{ info.dir }}</p>
-          <p v-if="locked" class="note"><Lock :size="16" /> 存储位置已由 PROMPTTREE_HOME 锁定。请取消该环境变量并重启应用后再更改。</p>
+          <p v-if="locked" class="note"><Lock :size="16" /> 存储位置已由环境变量锁定。优先使用 PROMPTEDIT_HOME，未设置时使用旧变量 PROMPTTREE_HOME。请确保两者均未设置，然后重启应用再更改存储位置。</p>
         </section>
         <BackupSettings v-model:busy="busy" />
         <section v-if="!locked">

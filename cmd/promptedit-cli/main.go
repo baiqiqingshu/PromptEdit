@@ -9,13 +9,13 @@ import (
 	"os"
 	"unicode/utf8"
 
-	"prompttree/internal/store"
-	"prompttree/internal/windowctl"
+	"promptedit/internal/store"
+	"promptedit/internal/windowctl"
 )
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "prompttree-cli:", err)
+		fmt.Fprintln(os.Stderr, "promptedit-cli:", err)
 		os.Exit(1)
 	}
 }
@@ -24,7 +24,7 @@ func run() error {
 	path := flag.String("file", "", "read a UTF-8 JSON request from this file instead of stdin")
 	flag.Parse()
 	if flag.NArg() != 0 {
-		return fmt.Errorf("usage: prompttree-cli [-file request.json]")
+		return fmt.Errorf("usage: promptedit-cli [-file request.json]")
 	}
 
 	var data []byte

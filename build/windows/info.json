@@ -8,8 +8,8 @@
       "CompanyName": "{{.Info.CompanyName}}",
       "FileDescription": "{{.Info.Comments}}",
       "FileVersion": "{{.Info.ProductVersion}}",
-      "InternalName": "PromptTree",
-      "OriginalFilename": "PromptTree.exe",
+      "InternalName": "PromptEdit",
+      "OriginalFilename": "PromptEdit.exe",
       "ProductName": "{{.Info.ProductName}}",
       "ProductVersion": "{{.Info.ProductVersion}}"
     }
