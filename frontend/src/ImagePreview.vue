@@ -1,12 +1,17 @@
 <script setup>
 import { computed, defineAsyncComponent, onErrorCaptured, onMounted, onUnmounted, ref } from 'vue'
-import { FileText, Folder, Globe, Image as ImageIcon, ImageOff, Loader2, X } from 'lucide-vue-next'
+import { Copy, FileText, Folder, Globe, Image as ImageIcon, ImageOff, Loader2, X } from 'lucide-vue-next'
 import { isDirectoryPath, isWebLink, previewPath, previewType } from './imagePaths.js'
 
 const TextPreview = defineAsyncComponent(() => import('./TextPreview.vue'))
 const dialog = ref(null)
 const path = ref('')
 const src = ref('')
+const image = ref(null)
+const imageReady = ref(false)
+const copying = ref(false)
+const copyMessage = ref('')
+let copyTimer
 const text = ref(null)
 const raw = ref(false)
 const error = ref('')
@@ -19,11 +24,58 @@ let request = 0
 
 function clear() {
   request++
+  clearTimeout(copyTimer)
+  imageReady.value = false
+  copying.value = false
+  copyMessage.value = ''
   path.value = ''
   src.value = ''
   text.value = null
   raw.value = false
   error.value = ''
+}
+
+async function copyImage() {
+  const img = image.value
+  if (!dialog.value?.open || !imageReady.value || !img || copying.value) return
+  const id = request
+  clearTimeout(copyTimer)
+  copying.value = true
+  copyMessage.value = '正在复制…'
+  try {
+    // Wails' clipboard bridge is text-only. WebView2 accepts PNG for all preview formats.
+    if (!navigator.clipboard?.write || !window.ClipboardItem) {
+      copyMessage.value = '当前环境不支持复制图片'
+      return
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    canvas.getContext('2d').drawImage(img, 0, 0)
+    // Start the clipboard write during the user gesture, before encoding finishes.
+    const png = new Promise((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error()), 'image/png')
+    })
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+    if (id === request) copyMessage.value = '图片已复制'
+  } catch {
+    if (id === request) copyMessage.value = '复制图片失败，请重试'
+  } finally {
+    if (id === request) {
+      copying.value = false
+      copyTimer = setTimeout(() => { copyMessage.value = '' }, 2500)
+    }
+  }
+}
+
+function copyShortcut(event) {
+  if (!dialog.value?.open || !isImage.value || event.defaultPrevented || event.isComposing ||
+      !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== 'c') return
+  // Keep native copy for a selected file path.
+  if (selected(dialog.value.querySelector('footer'))) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (!event.repeat) copyImage()
 }
 
 function fail(message) {
@@ -145,7 +197,7 @@ async function preview(file) {
 }
 
 const listeners = { pointerdown: pointerDown, pointermove: pointerMove, pointercancel: cancelPress,
-  dragstart: cancelPress, click, auxclick: click }
+  dragstart: cancelPress, click, auxclick: click, keydown: copyShortcut }
 onMounted(() => {
   for (const [name, fn] of Object.entries(listeners)) document.addEventListener(name, fn, true)
 })
@@ -176,6 +228,13 @@ onUnmounted(() => {
       <component :is="isImage ? ImageIcon : FileText" :size="18" />
       <strong>{{ title }}</strong>
       <span :title="path">{{ path.split(/[\\/]/).pop() }}</span>
+      <template v-if="isImage">
+        <small aria-live="polite">{{ copyMessage }}</small>
+        <button class="copy-image" title="复制图片 (Ctrl+C)" aria-keyshortcuts="Control+C"
+          :disabled="!imageReady || copying" @click="copyImage">
+          <Copy :size="16" />复制图片
+        </button>
+      </template>
       <div v-if="text && !error && !tooLong && type !== 'plaintext'" role="group" aria-label="显示模式">
         <button :aria-pressed="!raw" @click="raw = false">{{ type === 'markdown' ? 'Markdown' : '代码高亮' }}</button>
         <button :aria-pressed="raw" @click="raw = true">原文</button>
@@ -185,7 +244,7 @@ onUnmounted(() => {
       </button>
     </header>
     <div class="stage">
-      <img v-if="src" :src="src" :alt="path" @error="fail()" />
+      <img v-if="src" ref="image" :src="src" :alt="path" @load="imageReady = true" @error="fail()" />
       <div v-else-if="error" role="alert">
         <component :is="isImage ? ImageOff : FileText" :size="28" />{{ error }}
       </div>
@@ -227,6 +286,8 @@ header span {
 [role="group"] { display: flex; gap: 3px; font-size: 13px; }
 button { flex: none; padding: 8px; border-radius: 8px; background: #ffffff10; }
 button:hover { background: #ffffff24; }
+.copy-image { gap: 6px; font-size: 13px; }
+.copy-image:disabled { opacity: .6; cursor: default; }
 button[aria-pressed="true"] { background: #385b99; color: white; }
 .stage {
   display: grid;

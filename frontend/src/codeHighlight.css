@@ -1,0 +1,21 @@
+.tiptap pre code :is(.code-hl-keyword, .code-hl-selector-tag, .code-hl-meta, .code-hl-doctag) {
+  color: #94349a;
+}
+.tiptap pre code :is(.code-hl-title, .code-hl-section, .code-hl-built_in, .code-hl-type) {
+  color: #5945b5;
+}
+.tiptap pre code :is(.code-hl-string, .code-hl-regexp, .code-hl-link, .code-hl-bullet) {
+  color: #176b40;
+}
+.tiptap pre code :is(.code-hl-number, .code-hl-literal, .code-hl-symbol, .code-hl-variable) {
+  color: #105caa;
+}
+.tiptap pre code :is(.code-hl-attr, .code-hl-attribute, .code-hl-property, .code-hl-selector-class) {
+  color: #955009;
+}
+.tiptap pre code :is(.code-hl-name, .code-hl-tag, .code-hl-strong, .code-hl-emphasis) {
+  color: #a32b49;
+}
+.tiptap pre code :is(.code-hl-comment, .code-hl-quote) {
+  color: #657080;
+}

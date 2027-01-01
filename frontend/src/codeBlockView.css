@@ -1,0 +1,55 @@
+.rich-body .rich-code-block {
+  margin-block: .25em;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.rich-body .rich-code-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  font-size: var(--compact-size);
+  line-height: 1.5;
+  color: var(--muted);
+  user-select: none;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.rich-code-tools button, .rich-code-tools select {
+  padding: 2px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.rich-code-tools select {
+  min-width: 0;
+  max-width: 13em;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.rich-code-tools span {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rich-code-tools button:hover, .rich-code-tools select:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+#app .rich-body .tiptap .rich-code-block pre {
+  margin: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+}
+
+/* Keep hidden line coordinates at the bottom of the toolbar for KeepHandle. */
+#app .rich-body .tiptap .rich-code-block.collapsed pre {
+  height: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  transform: scaleY(0);
+}

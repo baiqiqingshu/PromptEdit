@@ -18,6 +18,8 @@ import {
 import { ImagePathDecoration } from './imagePathDecoration.js'
 import { lineTargets } from './imagePaths.js'
 import { codeBlockKey, codeBlockTitle, fenceFor } from './codeBlock.js'
+import { CodeBlockView } from './codeBlockView.js'
+import { CodeHighlight, codeLanguages } from './codeHighlight.js'
 import { isDateShortcut, localDate } from './dateShortcut.js'
 import { bulletPrefix, normalizePrompt, parseOrderedPrompt } from './orderedPrompt.js'
 import { selectionDrag } from './selectionDrag.js'
@@ -389,6 +391,8 @@ const editor = useEditor({
       a11y: { checkboxLabel: node => node.firstChild?.textContent || '任务项' }
     }),
     LiteralPath,
+    CodeBlockView.configure({ languages: codeLanguages, onResize: drawBoundary }),
+    CodeHighlight,
     ImagePathDecoration,
     Markdown.configure({ marked })
   ],
